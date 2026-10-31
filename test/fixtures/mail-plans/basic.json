@@ -1,0 +1,232 @@
+{
+  "format": "malebolge-mail-plan",
+  "version": 1,
+  "id": "01JC8Z-20261030T140512345Z",
+  "conversation": "01JC8Z",
+  "created_at": "2026-10-30T14:05:12.345Z",
+  "withheld_missing": 1,
+  "withheld_overflow": 0,
+  "lines": [
+    {
+      "line": 1,
+      "action": "archive",
+      "target": {
+        "mailbox_id": "mbx-arch",
+        "imap_path": "Archive"
+      },
+      "rationale": "Read, nothing to do.",
+      "messages": [
+        {
+          "id": "Msg1",
+          "message_id": "m1@example.com",
+          "mailboxes": [
+            "INBOX"
+          ],
+          "seen": false,
+          "flagged": false,
+          "withheld": null,
+          "from": {
+            "name": "Alice Example",
+            "email": "alice@example.com"
+          },
+          "subject": "Weekly report",
+          "date": "2026-10-28T09:12:00Z"
+        },
+        {
+          "id": "Msg2",
+          "message_id": "m2@example.com",
+          "mailboxes": [
+            "INBOX",
+            "deduction/fy15"
+          ],
+          "seen": true,
+          "flagged": false,
+          "withheld": null,
+          "from": {
+            "name": "Alice Example",
+            "email": "alice@example.com"
+          },
+          "subject": "Re: [[x]] | *y",
+          "date": "2026-10-28T09:12:00Z"
+        }
+      ]
+    },
+    {
+      "line": 2,
+      "action": "move",
+      "target": {
+        "mailbox_id": "mbx-fy15",
+        "imap_path": "deduction/fy15"
+      },
+      "rationale": "Tax deduction receipt.",
+      "messages": [
+        {
+          "id": "Msg3",
+          "message_id": "m3@example.com",
+          "mailboxes": [
+            "INBOX"
+          ],
+          "seen": false,
+          "flagged": false,
+          "withheld": null,
+          "from": null,
+          "subject": "Receipt",
+          "date": "2026-10-28T09:12:00Z"
+        }
+      ]
+    },
+    {
+      "line": 3,
+      "action": "mark_read",
+      "target": null,
+      "rationale": "Newsletters.",
+      "messages": [
+        {
+          "id": "Msg4",
+          "message_id": "m4@example.org",
+          "mailboxes": [
+            "INBOX"
+          ],
+          "seen": false,
+          "flagged": false,
+          "withheld": null,
+          "from": {
+            "name": null,
+            "email": "news@example.org"
+          },
+          "subject": null,
+          "date": "2026-10-28T09:12:00Z"
+        }
+      ]
+    },
+    {
+      "line": 4,
+      "action": "mark_unread",
+      "target": null,
+      "rationale": "Needs a reply.",
+      "messages": [
+        {
+          "id": "Msg5",
+          "message_id": "m5@example.com",
+          "mailboxes": [
+            "INBOX"
+          ],
+          "seen": true,
+          "flagged": false,
+          "withheld": null,
+          "from": {
+            "name": "Alice Example",
+            "email": "alice@example.com"
+          },
+          "subject": "Weekly report",
+          "date": "2026-10-28T09:12:00Z"
+        }
+      ]
+    },
+    {
+      "line": 5,
+      "action": "flag",
+      "target": null,
+      "rationale": "Deadline on Friday.",
+      "messages": [
+        {
+          "id": "Msg6",
+          "message_id": "m6@example.com",
+          "mailboxes": [
+            "INBOX"
+          ],
+          "seen": false,
+          "flagged": false,
+          "withheld": null,
+          "from": {
+            "name": "Alice Example",
+            "email": "alice@example.com"
+          },
+          "subject": "Weekly report",
+          "date": "2026-10-28T09:12:00Z"
+        }
+      ]
+    },
+    {
+      "line": 6,
+      "action": "unflag",
+      "target": null,
+      "rationale": "Dealt with.",
+      "messages": [
+        {
+          "id": "Msg7",
+          "message_id": "m7@example.com",
+          "mailboxes": [
+            "INBOX"
+          ],
+          "seen": false,
+          "flagged": true,
+          "withheld": null,
+          "from": {
+            "name": "Alice Example",
+            "email": "alice@example.com"
+          },
+          "subject": "Weekly report",
+          "date": "2026-10-28T09:12:00Z"
+        }
+      ]
+    },
+    {
+      "line": 7,
+      "action": "delete",
+      "target": {
+        "mailbox_id": "mbx-trash",
+        "imap_path": "Trash"
+      },
+      "rationale": "Phishing: impersonates the bank's security team.",
+      "messages": [
+        {
+          "id": "Msg8",
+          "message_id": "e81f.alert@anz-secure.co",
+          "mailboxes": [
+            "INBOX"
+          ],
+          "seen": false,
+          "flagged": false,
+          "withheld": {
+            "reason": "hostile",
+            "detail": "deception_cues"
+          },
+          "from": {
+            "name": "ANZ Security",
+            "email": "alert@anz-secure.co"
+          },
+          "subject": "Verify your account",
+          "date": "2026-10-28T09:12:00Z"
+        }
+      ]
+    },
+    {
+      "line": 8,
+      "action": "none",
+      "target": null,
+      "rationale": null,
+      "messages": [
+        {
+          "id": "Msg9",
+          "message_id": "m9@example.net",
+          "mailboxes": [
+            "INBOX"
+          ],
+          "seen": false,
+          "flagged": false,
+          "withheld": {
+            "reason": "reported",
+            "detail": "phishing"
+          },
+          "from": {
+            "name": "Prize Desk",
+            "email": "win@example.net"
+          },
+          "subject": "You have won",
+          "date": "2026-10-28T09:12:00Z"
+        }
+      ]
+    }
+  ]
+}

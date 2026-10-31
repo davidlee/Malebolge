@@ -1,0 +1,359 @@
+{
+  "foreign_line": [
+    {
+      "input": "x\u202ey",
+      "max": 10,
+      "output": "x y"
+    },
+    {
+      "input": "\u202ehello",
+      "max": 10,
+      "output": "hello"
+    },
+    {
+      "input": "hello\u202e",
+      "max": 10,
+      "output": "hello"
+    },
+    {
+      "input": "a\u200bb",
+      "max": 10,
+      "output": "a b"
+    },
+    {
+      "input": "a\ufeffb",
+      "max": 10,
+      "output": "a b"
+    },
+    {
+      "input": "a\u2066b",
+      "max": 10,
+      "output": "a b"
+    },
+    {
+      "input": "a\u00adb",
+      "max": 10,
+      "output": "a b"
+    },
+    {
+      "input": "a\u200e\u200f\u202a\u202cb",
+      "max": 10,
+      "output": "a b"
+    },
+    {
+      "input": "a\tb",
+      "max": 10,
+      "output": "a b"
+    },
+    {
+      "input": "a\nb",
+      "max": 10,
+      "output": "a b"
+    },
+    {
+      "input": "a\rb",
+      "max": 10,
+      "output": "a b"
+    },
+    {
+      "input": "a\u0000b",
+      "max": 10,
+      "output": "a b"
+    },
+    {
+      "input": "a\u007fb",
+      "max": 10,
+      "output": "a b"
+    },
+    {
+      "input": "a\u0085b",
+      "max": 10,
+      "output": "a b"
+    },
+    {
+      "input": "a\r\n\t\u0000b",
+      "max": 10,
+      "output": "a b"
+    },
+    {
+      "input": "a\u2028b",
+      "max": 10,
+      "output": "a b"
+    },
+    {
+      "input": "a\u2029b",
+      "max": 10,
+      "output": "a b"
+    },
+    {
+      "input": "a\u2028\u2029b",
+      "max": 10,
+      "output": "a b"
+    },
+    {
+      "input": "a\u00a0b",
+      "max": 10,
+      "output": "a b"
+    },
+    {
+      "input": "a\u3000b",
+      "max": 10,
+      "output": "a b"
+    },
+    {
+      "input": "a\u2003b",
+      "max": 10,
+      "output": "a b"
+    },
+    {
+      "input": "a    b",
+      "max": 10,
+      "output": "a b"
+    },
+    {
+      "input": "a \u00a0\u3000\u2003 b",
+      "max": 10,
+      "output": "a b"
+    },
+    {
+      "input": "a\u200b \n\u00a0b",
+      "max": 10,
+      "output": "a b"
+    },
+    {
+      "input": "a\tb\u2028c\u202ed",
+      "max": 10,
+      "output": "a b c d"
+    },
+    {
+      "input": "  \t hello \n ",
+      "max": 10,
+      "output": "hello"
+    },
+    {
+      "input": "\u00a0\u3000hello",
+      "max": 10,
+      "output": "hello"
+    },
+    {
+      "input": "hello\u2003\u200b",
+      "max": 10,
+      "output": "hello"
+    },
+    {
+      "input": "Hello, world",
+      "max": 200,
+      "output": "Hello, world"
+    },
+    {
+      "input": "a\ue000b",
+      "max": 10,
+      "output": "a\ue000b"
+    },
+    {
+      "input": "",
+      "max": 10,
+      "output": ""
+    },
+    {
+      "input": "\u0000\u200b\u2028 \t\u00a0",
+      "max": 10,
+      "output": ""
+    },
+    {
+      "input": "abcdef",
+      "max": 4,
+      "output": "abc\u2026"
+    },
+    {
+      "input": "abcde",
+      "max": 4,
+      "output": "abc\u2026"
+    },
+    {
+      "input": "abcd",
+      "max": 4,
+      "output": "abcd"
+    },
+    {
+      "input": "abc",
+      "max": 4,
+      "output": "abc"
+    },
+    {
+      "input": "ab",
+      "max": 1,
+      "output": "\u2026"
+    },
+    {
+      "input": "a",
+      "max": 1,
+      "output": "a"
+    },
+    {
+      "input": "ab cdef",
+      "max": 4,
+      "output": "ab \u2026"
+    },
+    {
+      "input": "a \u200b b c d",
+      "max": 5,
+      "output": "a b \u2026"
+    },
+    {
+      "input": "a \u200b b c d",
+      "max": 7,
+      "output": "a b c d"
+    },
+    {
+      "input": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00",
+      "max": 4,
+      "output": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00"
+    },
+    {
+      "input": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00",
+      "max": 4,
+      "output": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\u2026"
+    },
+    {
+      "input": "a\ud83d\ude00b",
+      "max": 3,
+      "output": "a\ud83d\ude00b"
+    },
+    {
+      "input": "a\ud83d\ude00bc",
+      "max": 3,
+      "output": "a\ud83d\ude00\u2026"
+    },
+    {
+      "input": "e\u0301e\u0301",
+      "max": 3,
+      "output": "e\u0301\u2026"
+    },
+    {
+      "input": "\u65e5\u672c\u8a9e\u30c6\u30ad\u30b9\u30c8",
+      "max": 4,
+      "output": "\u65e5\u672c\u8a9e\u2026"
+    },
+    {
+      "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "max": 200,
+      "output": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u2026"
+    },
+    {
+      "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "max": 200,
+      "output": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+  ],
+  "message_id": [
+    {
+      "input": "",
+      "usable": false
+    },
+    {
+      "input": "a@b",
+      "usable": true
+    },
+    {
+      "input": "e81f.alert@anz-secure.co",
+      "usable": true
+    },
+    {
+      "input": "CAF=abc123+def_gh-ij@mail.gmail.com",
+      "usable": true
+    },
+    {
+      "input": "!~@x",
+      "usable": true
+    },
+    {
+      "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "usable": true
+    },
+    {
+      "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "usable": false
+    },
+    {
+      "input": "a b",
+      "usable": false
+    },
+    {
+      "input": " a@b",
+      "usable": false
+    },
+    {
+      "input": "a@b ",
+      "usable": false
+    },
+    {
+      "input": "a\tb",
+      "usable": false
+    },
+    {
+      "input": "a\nb",
+      "usable": false
+    },
+    {
+      "input": "a\u00a0b",
+      "usable": false
+    },
+    {
+      "input": "a<b",
+      "usable": false
+    },
+    {
+      "input": "a>b",
+      "usable": false
+    },
+    {
+      "input": "<a@b>",
+      "usable": false
+    },
+    {
+      "input": "a\"b",
+      "usable": false
+    },
+    {
+      "input": "a\\b",
+      "usable": false
+    },
+    {
+      "input": "/a@b",
+      "usable": false
+    },
+    {
+      "input": "/",
+      "usable": false
+    },
+    {
+      "input": "a/b@c",
+      "usable": true
+    },
+    {
+      "input": "a@b/",
+      "usable": true
+    },
+    {
+      "input": "\u00e9@x",
+      "usable": false
+    },
+    {
+      "input": "a@\u65e5\u672c",
+      "usable": false
+    },
+    {
+      "input": "a\u200bb",
+      "usable": false
+    },
+    {
+      "input": "a\u007fb",
+      "usable": false
+    },
+    {
+      "input": "a\u0000b",
+      "usable": false
+    }
+  ]
+}

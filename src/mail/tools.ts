@@ -36,12 +36,12 @@ import {
   projectThreadItem,
   projectWithheld,
 } from "./project.ts";
+import { idOf, MailInputError } from "./input.ts";
 import { renderMailboxes, renderPage } from "./render.ts";
 import {
   type Classification,
   type ClassifyOutcome,
   isCanonicalCursor,
-  isJmapId,
   isUtcDate,
   type MailFilters,
   type MailSource,
@@ -102,26 +102,7 @@ function newBounds(args: JsonRecord): NewBounds {
 
 // ------------------------------------------------------------ validation
 
-/** Bad tool arguments: refused before the port, in a message that never repeats the value. */
-export class MailInputError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "MailInputError";
-  }
-}
-
 const CONTROL = /\p{Cc}/u;
-
-function idOf(tool: string, param: string, raw: unknown): string {
-  // Not a bare isJmapId call: the Id form allows a leading "-", and screwtape
-  // would read such a value as an option (SL-005 design, "Inputs").
-  if (typeof raw !== "string" || raw.startsWith("-") || !isJmapId(raw)) {
-    throw new MailInputError(
-      `${tool}: ${param} must be a mail id ([A-Za-z0-9_-], 1 to 255 characters)`,
-    );
-  }
-  return raw;
-}
 
 /** Whether `raw` is one of `REPORT_KINDS`: the report's closed vocabulary, no free text. */
 function isReportKind(raw: unknown): raw is ReportKind {
