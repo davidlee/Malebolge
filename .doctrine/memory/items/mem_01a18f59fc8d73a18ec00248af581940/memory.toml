@@ -1,0 +1,46 @@
+memory_uid = "mem_01a18f59fc8d73a18ec00248af581940"
+memory_key = "mem.fact.malebolge.gnus-set-mark-hook-broken"
+schema_version = 1
+memory_type = "fact"
+status = "active"
+title = "Gnus 31.1 gnus-after-set-mark-hook is unusable"
+summary = "Gnus 31.1: any function on gnus-after-set-mark-hook breaks every mark push; advise gnus-request-set-mark instead"
+created = "2026-10-31"
+updated = "2026-10-31"
+
+[scope]
+paths = ["emacs/"]
+globs = []
+commands = []
+tags = ["gnus", "emacs", "mail"]
+workspace = "default"
+repo = "github.com/davidlee/Malebolge"
+repo_id_kind = "remote"
+repo_id_confidence = "high"
+
+[git]
+anchor_kind = "commit"
+commit = "657e7979883045f67c07c8dc9d5611363b155655"
+tree = "63cfa61a4445e30d3cccc11324fc5fc8f6e3de70"
+ref_name = "refs/heads/main"
+checkout_state_id = ""
+base_commit = "657e7979883045f67c07c8dc9d5611363b155655"
+verified_sha = ""
+normalizer = ""
+
+[review]
+verification_state = "unverified"
+reviewed = ""
+review_by = ""
+
+[trust]
+trust_level = "medium"
+
+[ranking]
+severity = "high"
+weight = 0
+
+[[source]]
+kind = "file"
+ref = ".doctrine/slice/012/research/live-probe.md"
+

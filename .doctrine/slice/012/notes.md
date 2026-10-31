@@ -6,22 +6,23 @@ disposable phase sheet (`.doctrine/state/.../phase-NN.md`) that must survive
 
 ## Harvest
 <!-- single-copy: updated in place each harvest; ids only, never restated content -->
-fresh-as-of: 2026-10-30 · design/drafting (run rev 18) · 0c2c9f2 (SL-012 work uncommitted)
+fresh-as-of: 2026-10-31 · PHASE-01 · 657e797
 
 ### Produced
-- DEC-108, DEC-109, DEC-110, DEC-111, DEC-112, DEC-113, DEC-114, DEC-115, DEC-116 (accepted, shape SL-012)
-- research/research.md (threads 1–5, raw/ beside it)
-- ISS-007 (malebolge canonical for its own records), ISS-008 (daemon jail never hosts a coding-tool agent)
+- DEC-108..DEC-117 (accepted, shape SL-012); research/research.md; ISS-007, ISS-008
+- plan revision after critical read + pi review (12ccf5c); plan.md § Notes lists what changed
+- emacs-nox in the quotient forms, approved (525c8e4)
+- PHASE-01 done — research/live-probe.md: rows 2, 3, 5 confirm; rows 1, 4 change `malebolge-mail--query` and mark capture, carried as PHASE-06/EN-3 (5505516)
+- minted: CHR-010 — report the Gnus 31.1 set-mark hook bug upstream (72ff693)
 
 ### Learned
+- mem.fact.malebolge.gnus-set-mark-hook-broken — the hook aborts every mark push; advise gnus-request-set-mark
+- mem.fact.malebolge.gnus-search-raw-imap-query — key:value queries go out as TEXT unless parsed; emit raw IMAP
 - JMAP Email ids are not addressable over IMAP; the RFC 5322 Message-ID is the only identity shared with Gnus (research cross-thread 3)
-- nnselect summaries stage marks until `q` (push) / `Q` (discard): research thread 5
 - Org buffers visiting no file never process file-local variables (DEC-116 rationale)
 
 ### Open
-- Assumption in DEC-109: inbox children are `INBOX/<name>` over IMAP (live probe phase)
-- Live probe items in DEC-112 consequences (multi-way `or`, UID MOVE on Fastmail)
-- Reconcile-time record amendments: inq-9 non-durable note in the design run
+- Reconcile: design sec-7 query form and sec-8 hook (PHASE-06/EN-3), sec-5 gnus-search cite, sec-9 docs list; records per design sec-9 (inq-9); plan.md § Notes
 
 ## Design review (2026-10-30)
 
@@ -38,3 +39,43 @@ probe and red/green tests will: Gnus behaviour on Fastmail (multi-way `or`,
 UID MOVE, INBOX children, the `malebolge-mail--pushing` binding,
 `gnus-activate-group` on a missing group, set-mark hook ordering on `q`).
 No further design review pass is needed before lock; the plan gets its own.
+
+## Implementation run
+
+Orchestration plan for PHASE-02..06 under /super-orchestrator, agreed with
+the operator 2026-10-31. PHASE-07 (cross-repo edits, operator go-ahead, live
+VH) and PHASE-08 (VH tuning) need the operator: the run halts after PHASE-06.
+
+```
+PHASE-01 ✓ ─► C1: 02+03 ─► C2: 04 ─► C3: 05 ─► C4: 06 ─► halt (07, 08 with operator)
+                         (05 needs only 02; may run before 04 if C2 parks)
+```
+
+| charter | phases | default worker | Claude spend, with reason |
+|---|---|---|---|
+| C1 | 02 + 03 | pi | Sonnet: text-rules.json and the golden basic.json (exact bytes, Unicode categories, negative cases) |
+| C2 | 04 | pi | Sonnet: refusal tests transcribed from sec-2/sec-11 (many classes, "repeats no agent value") |
+| C3 | 05 | pi (emacs is in the form) | Opus: review of renderer + link control (untrusted text reaches the operator's screen) |
+| C4 | 06 | Sonnet (Gnus stubs must track Gnus internals) | Opus: only if a hook/advice failure survives two attempts |
+
+Preflight state (2026-10-31):
+- quotient forms for this root carry node, just, biome, emacs-nox 31.1;
+  read and write approved; a pi run found emacs/just/node on PATH. The full
+  gate in the write form is not yet probed: preflight still owes it.
+- Host gates: `just check` (vitest coverage ≥ 85% lines, src/**) and
+  `just ert` (not in `check`). emacs 31.1 on the host PATH.
+- pi runs see only the repo: Gnus sources, screwtape, satan:RFC-020 and the
+  operator's dl-gnus.el / dl-gnus-test.el are staged (gitignored) under
+  `.doctrine/state/slice/012/stage/`.
+- No operator-supplied fixtures needed: fixtures are synthetic (design sec-11).
+- Background tasks enabled and spawn depth unset in this environment: the
+  seat warns per its preflight.
+- Runtime phase sheets were materialised before the 2026-10-31 plan revision:
+  /phase-plan each phase from plan.toml, which is authoritative.
+
+Standing rulings:
+- PHASE-06 follows EN-3 (raw IMAP query; advice on gnus-request-set-mark).
+- Cross-repo edits (~/dev/satan, ~/flakes) and the ~/satan-corpus persona
+  sentence are out of the unattended run.
+- The operator's preferences: YAGNI, simple mousetraps, no prompt-phrase
+  tests (memories design-review-yagni, no-prompt-phrase-tests).
