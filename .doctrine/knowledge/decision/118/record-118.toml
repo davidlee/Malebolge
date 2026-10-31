@@ -1,0 +1,33 @@
+schema = "doctrine.knowledge"
+version = 1
+
+id = 118
+slug = "room-topic-selection-host-context"
+title = "Room topic selection and mutable host project context"
+record_kind = "decision"
+status = "accepted"
+created = "2026-10-31"
+updated = "2026-10-31"
+tags = []
+
+[facet]                         # every field typed; seeded empty (captured later)
+context = "SL-013 inquiry: room topic workflows and host project context"
+choice = "Use topic-first Emacs completion with topic and conversation actions; create topics with model and toolset and edit fields independently. Room interactive tools use the configured room home even for existing conversations; keep stored cwd values inspectable and leave the task runner separate. Host project context is optional and mutable, initially derived from the originating Emacs buffer default-directory where suitable and displayed in the draft. On operator submission, introduce model-visible host context only if it changed since the relevant previous context; buffer changes alone send nothing and wakes add no new note. Operator input steers by default with a separate follow-up command, and the attached conversation queue is visible. Provide use-case-oriented CLI help. Defer conversation pagination, counts and human labels."
+alternatives = ["Grouped action buffer", "flat conversation-first picker", "host project path as room cwd"]
+rationale = "Make room workflows discoverable while separating host context from room execution and avoiding origin fragmentation."
+consequences = []
+decided_by = "operator in SL-013 inquiry"
+decided_on = "2026-10-31"
+
+[evidence]                      # free-text citations (supports / contradicts / notes)
+supports    = []
+contradicts = []
+notes       = []
+
+[relationships]                 # verb-written edges (set by doctrine supersede)
+supersedes    = []   # record ids this one replaces (set by doctrine supersede)
+superseded_by = []   # set on superseded predecessor (verb-written)
+
+[[relation]]
+label = "shapes"
+target = "SL-013"

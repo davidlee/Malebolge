@@ -1,0 +1,150 @@
+schema = "doctrine.plan.overview"
+version = 1
+slice = "SL-013"
+
+[specs]
+primary = []
+collaborators = []
+
+[requirements]
+targets = []
+dependencies = []
+
+[[phase]]
+id = "PHASE-01"
+name = "Governance and execution contracts"
+objective = "Reconcile accepted cwd decisions and establish the implementation baseline."
+entrance_criteria = [
+  { id = "EN-1", text = "SL-013 design is locked and RV-032 is concluded." },
+  { id = "EN-2", text = "Access to the Malebolge and SATAN governing records is available; stop if a required revision cannot be applied." },
+]
+exit_criteria = [
+  { id = "EX-1", text = "DEC-022 and SATAN DEC-104/107 are reconciled with the accepted room-only execution rule; CON-005 is preserved and affected consumers including q attribution are checked." },
+  { id = "EX-2", text = "Review and scope records identify any downstream changes and leave ISS-008 open; no implementation starts before the governance conflict is resolved." },
+]
+verification = [
+  { id = "VA-1", expects = "Inspect the applied governing records and their relations in both repositories, and document q attribution evidence or a concrete blocking gap." },
+]
+specs = []
+requirements = []
+
+[[phase]]
+id = "PHASE-02"
+name = "Negotiated protocol and request identity"
+objective = "Implement version negotiation, strict input validation and payload-bound request identity while preserving legacy clients."
+entrance_criteria = [
+  { id = "EN-1", text = "PHASE-01 governance reconciliation is complete." },
+  { id = "EN-2", text = "SL-013 design and current attach and daemon protocol sources have been checked." },
+]
+exit_criteria = [
+  { id = "EX-1", text = "sl013-v1 is explicitly requested and acknowledged per connection including root; legacy clients receive no new frames and new clients fail closed against older daemons." },
+  { id = "EX-2", text = "The nonce and SHA-256 requestId validates canonical content, normalized mode and three-way context; legacy inputs remain compatible and invalid negotiated inputs are refused before submission." },
+  { id = "EX-3", text = "The attach executable supports the new Emacs mode and bounded hello; terminal and legacy modes retain their existing contracts. Emacs-side skew handling and draft preservation are verified in PHASE-06." },
+]
+verification = [
+  { id = "VT-1", expects = "Protocol parser tests exercise capability grants, absent and malformed grants, three-way context, byte bounds and canonical request-id vectors.", test_file = "test/protocol.test.ts", keywords = ["sl013-v1", "requestId", "hostContext"], waived = false },
+  { id = "VT-2", expects = "Attach and invocation tests exercise old/new daemon skew, option exclusivity and executable hello or refusal; Emacs-side retention is tested in PHASE-06.", test_file = "test/attach-invocation.test.ts", keywords = ["--emacs-v1", "--emacs"], waived = false },
+  { id = "VT-3", expects = "Daemon tests show no new frames reach unnegotiated clients and explicit root negotiation succeeds.", test_file = "test/daemon.test.ts", keywords = ["sl013-v1", "capabilities"], waived = false },
+]
+specs = []
+requirements = []
+
+[[phase]]
+id = "PHASE-03"
+name = "Room cwd and prompt alignment"
+objective = "Make room daemon tool environments and model-visible cwd agree while retaining stored metadata and host behavior."
+entrance_criteria = [
+  { id = "EN-1", text = "PHASE-01 governance records are reconciled." },
+  { id = "EN-2", text = "PHASE-02 compatibility contract is in place." },
+]
+exit_criteria = [
+  { id = "EX-1", text = "Room daemon tools including wake, thread and bridge turns use configured room home and SATAN_CWD, regardless of stored cwd; the prompt states the same effective cwd." },
+  { id = "EX-2", text = "Host override and fallback behavior, stored cwd inspection, runner policy, and conversation context variables remain correct." },
+]
+verification = [
+  { id = "VT-1", expects = "Environment tests distinguish existing room stored cwd from effective home and retain host behavior.", test_file = "test/daemon-env.test.ts", keywords = ["SATAN_CWD", "room", "cwd"], waived = false },
+  { id = "VT-2", expects = "Prompt and environment integration tests verify effective cwd for room and host.", test_file = "test/daemon-sections.test.ts", keywords = ["cwd", "room"], waived = false },
+]
+specs = []
+requirements = []
+
+[[phase]]
+id = "PHASE-04"
+name = "Durable submission and host-context notes"
+objective = "Implement changed-context notes, delivery modes and safe durable admission outcomes."
+entrance_criteria = [
+  { id = "EN-1", text = "PHASE-02 capability and request identity are available." },
+  { id = "EN-2", text = "The separate-write ordering and withdrawal limitations are understood from the locked design." },
+]
+exit_criteria = [
+  { id = "EX-1", text = "Per-conversation serialization sends notes only on changes or uncertainty, including clear, with explicit no-adjacency guarantee and bounded host-path encoding." },
+  { id = "EX-2", text = "Daemon derives admission from the actual submission status and separates queued, placed, done, unanswered before or after placement and unknown; retries bind to the original profile and conversation." },
+  { id = "EX-3", text = "Lost acknowledgement, cancellation, same-id retry and changed-payload rejection do not silently lose or duplicate the operator input; human origin is preserved." },
+]
+verification = [
+  { id = "VT-1", expects = "Real-harness tests cover changes, uncertainty, weak write ordering, cancellation, retry and actual submission statuses.", test_file = "test/daemon.test.ts", keywords = ["requestId", "hostContext", "unanswered"], waived = false },
+  { id = "VT-2", expects = "Protocol tests cover request-id digest mismatch, three-way context and size boundaries.", test_file = "test/protocol.test.ts", keywords = ["requestId", "hostContext"], waived = false },
+]
+specs = []
+requirements = []
+
+[[phase]]
+id = "PHASE-05"
+name = "Queue projection and withdrawal recovery"
+objective = "Deliver bounded queue snapshots and authoritative submission observations for client recovery."
+entrance_criteria = [
+  { id = "EN-1", text = "PHASE-02 and PHASE-04 contracts are available." },
+  { id = "EN-2", text = "Public conversation watch and submission status/wait APIs are available in the installed harness." },
+]
+exit_criteria = [
+  { id = "EX-1", text = "A negotiated conversation view projects bounded queue snapshots and correlated admission/settlement frames with one connection revision sequence, correct unavailable behavior and cleanup." },
+  { id = "EX-2", text = "The daemon reports withdrawal using actual status and supports reconnect reconciliation; the wire contract exposes unknown outcomes and target identity. Emacs copy retention and cross-target replay prevention are completed in PHASE-06." },
+  { id = "EX-3", text = "Malformed, oversized, stale and unnegotiated frames cannot create false queue or delivery state; resource bounds are enforced and surfaced." },
+]
+verification = [
+  { id = "VT-1", expects = "Real-harness daemon tests exercise queue and observation races, status reconciliation, bounds, watch failure and reconnect.", test_file = "test/daemon.test.ts", keywords = ["settlement", "queue", "requestId"], waived = false },
+  { id = "VT-2", expects = "Attach and renderer tests exercise framed split records, mixed versions and safe content.", test_file = "test/attach.test.ts", keywords = ["queue", "admission", "settlement"], waived = false },
+]
+specs = []
+requirements = []
+
+[[phase]]
+id = "PHASE-06"
+name = "Emacs topic and conversation workflows"
+objective = "Implement topic-first completion and Emacs interaction over the negotiated transport."
+entrance_criteria = [
+  { id = "EN-1", text = "PHASE-02, PHASE-04 and PHASE-05 contracts are available." },
+  { id = "EN-2", text = "Existing draft and transcript protections remain in place." },
+]
+exit_criteria = [
+  { id = "EX-1", text = "Topic-first completion offers existing topics, distinct creation and conversation actions; one-write create and field-specific edits preserve other fields and report unknown timeouts." },
+  { id = "EX-2", text = "C-c C-c steers, C-c C-f follows up, per-mode headers are accurate, host context is attachment-scoped and dynamically displayed, and input remains recoverable until an authoritative outcome." },
+  { id = "EX-3", text = "The bounded queue UI retains queued copies, handles withdrawal, snapshots, status updates, reconnect, hostile text and newer draft edits without inventing delivery or isolation claims; cross-target replay is refused." },
+]
+verification = [
+  { id = "VT-1", expects = "ERT covers topic creation and independent edits, selection/cancellation, keymaps, host context, and draft recovery.", test_file = "test/malebolge-ert.el", keywords = ["ert-deftest", "malebolge", "follow"], waived = false },
+  { id = "VT-2", expects = "Emacs-to-attach smoke exercises framed output, submission acknowledgement, queue updates and skew handling.", test_file = "test/emacs-attach-smoke.ts", keywords = ["emacs", "queue", "admission"], waived = false },
+]
+specs = []
+requirements = []
+
+[[phase]]
+id = "PHASE-07"
+name = "CLI help, documentation and end-to-end evidence"
+objective = "Finish use-case help and validate the complete room workflow."
+entrance_criteria = [
+  { id = "EN-1", text = "PHASE-01 through PHASE-06 are complete and their targeted checks pass." },
+]
+exit_criteria = [
+  { id = "EX-1", text = "CLI help short-circuits before socket or profile resolution and accurately describes examples, parser combinations, host versus room paths, input defaults and limits." },
+  { id = "EX-2", text = "README and Emacs help match implemented keys, topic actions, cwd and queue semantics; ISS-008 is not presented as closed." },
+  { id = "EX-3", text = "Run the project gate and a running-daemon Emacs workflow, or record the precise unavailable integration evidence and remaining follow-up; no runtime claim rests only on mocks." },
+]
+verification = [
+  { id = "VT-1", expects = "Invocation tests verify help with invalid or absent environment and accepted/rejected option combinations.", test_file = "test/attach-invocation.test.ts", keywords = ["--help", "--emacs-v1"], waived = false },
+  { id = "VT-2", expects = "Automated smoke covers the integrated Emacs attach workflow.", test_file = "test/emacs-attach-smoke.ts", keywords = ["emacs", "queue", "admission"], waived = false },
+  { id = "VA-1", expects = "Run the repository gate and inspect documentation against actual behavior; record exact results and limits." },
+  { id = "VH-1", expects = "Exercise topic creation, steer/follow-up, context change and queue/withdrawal recovery with a running room daemon where available; record any unavailable check explicitly." },
+]
+specs = []
+requirements = []

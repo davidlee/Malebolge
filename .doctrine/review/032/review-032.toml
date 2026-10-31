@@ -1,0 +1,773 @@
+id    = 32
+slug  = "design-review-of-sl-013"
+title = "design review of SL-013"
+# no status — a review's status is DERIVED from its findings, so
+# it is never stored (the storage rule forbids derived data in authored files).
+
+[review]
+facet     = "design"     # scope|design|plan|phase-plan|implementation|code-review|reconciliation
+raiser    = "raiser"
+responder = "responder"
+rounds_base = 0
+contests_base = 0
+concluded = true
+
+[[review.turn]]
+act = "conclude"
+role = "raiser"
+note = "Pi adversarial source review of the SL-013 design and scope against repository and installed pi-durable sources; first run exhausted its request ceiling and the resumed run synthesized findings without further reads. No runtime or cross-repository integration verification; findings require independent adjudication."
+
+[[review.turn]]
+act = "conclude"
+role = "raiser"
+note = "Pi adversarial source review, followed by independent read-only rechecks of the revised design and all nineteen finding responses; F-16 was contested after a stale overwrite and verified after restoration. Verification is design conformance, not runtime evidence."
+
+[[review.turn]]
+act = "conclude"
+role = "raiser"
+note = "Pi completed a fresh design/source pass on protocol, cwd and version skew and a focused retry, withdrawal and recovery pass; each finding was dispositioned and independently rechecked, with the note-as-input claim withdrawn on direct evidence. Verification is source and design conformance, not runtime or integration proof."
+
+[target]                   # the outbound `reviews` edge: RV-NNN ──reviews──▶ <ref>
+ref   = "SL-013"
+
+[[finding]]
+id = "F-1"
+status = "verified"
+severity = "major"
+title = "Queue replacement lacks an Emacs delivery and rendering contract"
+detail = "Design lines 40-44 require replacement queue snapshots, but src/attach.ts and src/render.ts currently output appended text to the comint transcript. Specify the machine-readable client-to-Emacs path and stateful replacement UI, including teardown and reconnect; otherwise snapshots accumulate or cannot update."
+disposition = "fix-now"
+route = "review"
+response = "Added an opt-in typed JSON-line Emacs channel, partial-record parser, dedicated replacement queue buffer, lifecycle handling and fragmented-record tests; this is a design correction, not runtime proof."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+route = "review"
+response = "Added an opt-in typed JSON-line Emacs channel, partial-record parser, dedicated replacement queue buffer, lifecycle handling and fragmented-record tests; this is a design correction, not runtime proof."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Pi rechecked the materialised design and ledger, and verified this response in the independent follow-up; design conformance only, not runtime proof."
+
+[[finding]]
+id = "F-2"
+status = "verified"
+severity = "major"
+title = "Protocol skew can silently drop input semantics or crash an old client"
+detail = "Design lines 32 and 68 lack negotiation for new mode, host context and queue frames. src/protocol.ts inputMessage ignores unknown keys and src/render.ts dispatches unknown type to an absent handler: old daemon can silently lose steer/context and old client can fail on a new frame. Define capability negotiation, refusal/degradation, rollout and skew tests in both directions."
+disposition = "fix-now"
+route = "review"
+response = "Specified opt-in sl013-v1 capability on explicit attach, old-client gating, fail-closed new-client handling, executable/Emacs skew, and admission acknowledgement with no blind retry; mixed-version tests are required."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+route = "review"
+response = "Specified opt-in sl013-v1 capability on explicit attach, old-client gating, fail-closed new-client handling, executable/Emacs skew, and admission acknowledgement with no blind retry; mixed-version tests are required."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Pi rechecked the materialised design and ledger, and verified this response in the independent follow-up; design conformance only, not runtime proof."
+
+[[finding]]
+id = "F-3"
+status = "verified"
+severity = "major"
+title = "Room cwd change affects all room daemon tool work"
+detail = "Design lines 8 and 88 describe interactive tools but src/daemon-env.ts constructs a harness-wide room environment used by background work too. Specify and verify wake, thread, bridge and other room daemon tool calls, or supply an enforceable distinction; preserve the user-selected runner boundary."
+disposition = "fix-now"
+route = "review"
+response = "Reworded the scope of room environment construction to include wake, thread and bridge turns, while preserving the separate runner and host profile; specified tests for each."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+route = "review"
+response = "Reworded the scope of room environment construction to include wake, thread and bridge turns, while preserving the separate runner and host profile; specified tests for each."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Pi rechecked the materialised design and ledger, and verified this response in the independent follow-up; design conformance only, not runtime proof."
+
+[[finding]]
+id = "F-4"
+status = "verified"
+severity = "minor"
+title = "Live draft header and attachment ownership are unspecified"
+detail = "Design lines 14 and 22 require live host context, while emacs/malebolge.el uses a shared static header and persistent shared draft. Specify state ownership, refresh on selection and attach, and tests preventing stale or cross-attachment context."
+disposition = "fix-now"
+response = "Specified attachment-owned context, dynamic header refresh on selection and attach, preservation when a switch is refused, and stale-context tests."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "Specified attachment-owned context, dynamic header refresh on selection and attach, preservation when a switch is refused, and stale-context tests."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Pi rechecked the materialised design and ledger, and verified this response in the independent follow-up; design conformance only, not runtime proof."
+
+[[finding]]
+id = "F-5"
+status = "verified"
+severity = "major"
+title = "Three-way host context wire representation and bound are underspecified"
+detail = 'Design line 32 requires absent/null/string but specifies neither exact Emacs encoding, byte bound nor attach frame allowlist updates. Current frameOf rejects extra fields. A batch Emacs probe returned {"hostContext":{}} for plist nil, so a naive clear is not JSON null. Specify serialization and tests for absent, null, string and size limits.'
+disposition = "fix-now"
+route = "review"
+response = "Specified hostContext absent/null/string, Emacs :null, 4096 UTF-8 byte bound, both parser changes and exact serialization tests. A local Emacs probe showed nil serializes as an object rather than null."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+route = "review"
+response = "Specified hostContext absent/null/string, Emacs :null, 4096 UTF-8 byte bound, both parser changes and exact serialization tests. A local Emacs probe showed nil serializes as an object rather than null."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Pi rechecked the materialised design and ledger, and verified this response in the independent follow-up; design conformance only, not runtime proof."
+
+[[finding]]
+id = "F-6"
+status = "verified"
+severity = "minor"
+title = "Terminal input delivery default is ambiguous"
+detail = "Design lines 8 and 32 describe operator steering but src/attach.ts commandOf currently omits mode, preserving follow-up. State terminal versus Emacs behavior explicitly and make documentation and tests match."
+disposition = "fix-now"
+response = "Made terminal line input follow-up explicit and restricted the default-steer claim to Emacs; included help and verification."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "Made terminal line input follow-up explicit and restricted the default-steer claim to Emacs; included help and verification."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Pi rechecked the materialised design and ledger, and verified this response in the independent follow-up; design conformance only, not runtime proof."
+
+[[finding]]
+id = "F-7"
+status = "verified"
+severity = "minor"
+title = "Help verification does not establish independence from environment"
+detail = "Design line 96 tests no daemon, but src/attach-main.ts resolves attachSocket before dispatch. Require help before socket/config resolution and test absent or invalid environment as well as no connection."
+disposition = "fix-now"
+response = "Specified help before socket/config resolution and tests with missing or invalid environment and no connection attempt."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "Specified help before socket/config resolution and tests with missing or invalid environment and no connection attempt."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Pi rechecked the materialised design and ledger, and verified this response in the independent follow-up; design conformance only, not runtime proof."
+
+[[finding]]
+id = "F-8"
+status = "verified"
+severity = "minor"
+title = "Model-visible note rendering needs a concrete kind mapping"
+detail = "Design line 34 requires context rendering, while src/render.ts renders ordinary user-role entries as human turns. Specify handling of the new note kind for snapshots and live events and test it; evaluate existing bridge note rendering separately."
+disposition = "fix-now"
+response = "Specified a distinct host-context kind and mapping for live and snapshot output with tests. The proposed general bridge reclassification is separate from this slice and is not assumed necessary to fix the new host note."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "Specified a distinct host-context kind and mapping for live and snapshot output with tests. The proposed general bridge reclassification is separate from this slice and is not assumed necessary to fix the new host note."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Pi rechecked the materialised design and ledger, and verified this response in the independent follow-up; design conformance only, not runtime proof."
+
+[[finding]]
+id = "F-9"
+status = "verified"
+severity = "minor"
+title = "Absent inbox document has no projection behavior"
+detail = 'Design line 40 accesses docs["pi.inbox"].items, while ConversationView documents absent built-in documents as absent. Define and test handling of absent or malformed inbox without crashing or falsely implying known queue state.'
+disposition = "fix-now"
+response = "Specified absent inbox as empty only when the store contract establishes that interpretation; otherwise unavailable, as with malformed documents. Added tests rather than assuming absence proves empty."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "Specified absent inbox as empty only when the store contract establishes that interpretation; otherwise unavailable, as with malformed documents. Added tests rather than assuming absence proves empty."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Pi rechecked the materialised design and ledger, and verified this response in the independent follow-up; design conformance only, not runtime proof."
+
+[[finding]]
+id = "F-10"
+status = "verified"
+severity = "minor"
+title = "Queue previews omit content-shape and producer rules"
+detail = "Design line 42 specifies text previews but InboxItem content can contain structured blocks and producer envelopes. Define bounded safe handling for non-text blocks and recognizable producer data without inventing an actor or misrepresenting message contents."
+disposition = "fix-now"
+response = "Specified ordered text blocks, non-text placeholders, escaping, and treating envelopes as data unless tested structured metadata identifies a body; added mixed-content tests."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "Specified ordered text blocks, non-text placeholders, escaping, and treating envelopes as data unless tested structured metadata identifies a body; added mixed-content tests."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Pi rechecked the materialised design and ledger, and verified this response in the independent follow-up; design conformance only, not runtime proof."
+
+[[finding]]
+id = "F-11"
+status = "verified"
+severity = "minor"
+title = "Reconciliation should check additional governance dependencies"
+detail = "Design line 92 names DEC-022 and SATAN DEC-107; reviewer raised CON-005 and DEC-104 for inspection. Direct check of SATAN CON-005 shows it concerns profile isolation, not the claimed cwd pass-through rule; do not assume it needs amendment. Check applicability and downstream references and record evidence before governing reconciliation."
+disposition = "fix-now"
+response = "Read SATAN CON-005 and DEC-104: CON-005 governs profile isolation and does not assert the claimed cwd pass-through; DEC-104 records agent creation including cwd. Draft preserves the former and names the latter for the pending governance reconciliation."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "Read SATAN CON-005 and DEC-104: CON-005 governs profile isolation and does not assert the claimed cwd pass-through; DEC-104 records agent creation including cwd. Draft preserves the former and names the latter for the pending governance reconciliation."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Pi rechecked the materialised design and ledger, and verified this response in the independent follow-up; design conformance only, not runtime proof."
+
+[[finding]]
+id = "F-12"
+status = "verified"
+severity = "minor"
+title = "Help examples need parser-alignment verification"
+detail = "Design line 96 requires examples and option combinations but does not tie them to parser acceptance and refusal rules. Test representative positive combinations and negative exclusivity cases against actual parser and keep list-limit wording aligned with implementation."
+disposition = "fix-now"
+response = "Specified parser-aligned accepted and rejected option examples, environment isolation and list-limit/truncation checks."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "Specified parser-aligned accepted and rejected option examples, environment isolation and list-limit/truncation checks."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Pi rechecked the materialised design and ledger, and verified this response in the independent follow-up; design conformance only, not runtime proof."
+
+[[finding]]
+id = "F-13"
+status = "verified"
+severity = "major"
+title = "Queue capability has inconsistent names"
+detail = "The queue section requires queue-v1, while the only negotiated capability in the compatibility section is sl013-v1. Choose one literal and test it across the handshake and queue gating."
+disposition = "fix-now"
+route = "review"
+response = "Unified the queue gating on the sole sl013-v1 capability; --emacs-v1 requires that capability."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+route = "review"
+response = "Unified the queue gating on the sole sl013-v1 capability; --emacs-v1 requires that capability."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Pi verified the response against the revised materialised design; follow-up transport issues raised separately. No runtime verification."
+
+[[finding]]
+id = "F-14"
+status = "verified"
+severity = "major"
+title = "Admission acknowledgement is absent from the Emacs output contract"
+detail = "Compatibility requires an admission acknowledgement to retain and clear drafts safely, but the JSON-line Emacs output lists only text and queue, and the workflow does not define clear timing and edits during an in-flight submission. Specify the acknowledgement transport and exact draft lifecycle."
+disposition = "fix-now"
+route = "review"
+response = "Added explicit daemon admission frame, typed Emacs output record and request-id matching; draft remains editable and is cleared only after acceptance if unchanged; edited, refused, disconnected and ambiguous drafts remain recoverable. No blind retry."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+route = "review"
+response = "Added explicit daemon admission frame, typed Emacs output record and request-id matching; draft remains editable and is cleared only after acceptance if unchanged; edited, refused, disconnected and ambiguous drafts remain recoverable. No blind retry."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Pi verified the response against the revised materialised design; follow-up transport issues raised separately. No runtime verification."
+
+[[finding]]
+id = "F-15"
+status = "verified"
+severity = "minor"
+title = "Room cwd user-facing wording omits background daemon turns"
+detail = "The help and room-cwd prose still describes interactive tools where the revised environment contract covers all room-daemon tool execution including wake, thread and bridge. Align the relevant prose."
+disposition = "fix-now"
+response = "Updated CLI help and cwd prose to describe room-daemon execution including background turns."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "Updated CLI help and cwd prose to describe room-daemon execution including background turns."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Pi verified the response against the revised materialised design; follow-up transport issues raised separately. No runtime verification."
+
+[[finding]]
+id = "F-16"
+status = "verified"
+severity = "major"
+title = "Acknowledgement request id missing from input wire contract"
+detail = "The admission frame depends on requestId, but the input wire section names only mode and hostContext and the current frame-mode allowlist rejects requestId. Specify end-to-end requestId transmission and same-id different-payload handling with tests."
+disposition = "fix-now"
+route = "review"
+response = "Restored requestId in the materialised input contract after correcting a stale-text overwrite; includes a nonce bound to the canonical payload digest, daemon mismatch rejection, frame allowlist, note identity and retry tests. Read back the materialised section; independent recheck pending."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+route = "review"
+response = "Added requestId to the negotiated input and frame-mode allowlist; defined a nonce plus payload digest and canonical byte encoding, daemon digest validation, distinct note identity, and same-id changed-payload and lost-ack tests."
+
+[[finding.turn]]
+act = "contest"
+role = "raiser"
+note = "Pi correctly found the materialised section omitted the claimed request-id changes: the follow-on edit was based on stale materialised text and overwrote them. Restore and read back the full section before verification."
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+route = "review"
+response = "Restored requestId in the materialised input contract after correcting a stale-text overwrite; includes a nonce bound to the canonical payload digest, daemon mismatch rejection, frame allowlist, note identity and retry tests. Read back the materialised section; independent recheck pending."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Pi re-read the materialised input contract and verified the restored response, including canonical framing; design conformance only."
+
+[[finding]]
+id = "F-17"
+status = "verified"
+severity = "minor"
+title = "New Emacs mode and admission channel missing from impact details"
+detail = "The --emacs-v1 flag requires invocation parser and help coverage, and the private Emacs channel also carries admission rather than queue alone. Align impact and tests."
+disposition = "fix-now"
+response = "Added --emacs-v1 parser, exclusivity and skew tests to the impact section and named the Emacs control channel as carrying both queue and admission."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "Added --emacs-v1 parser, exclusivity and skew tests to the impact section and named the Emacs control channel as carrying both queue and admission."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Pi verified invocation parser and channel coverage; the Emacs impact bullet was also updated to name its launch and record parser."
+
+[[finding]]
+id = "F-18"
+status = "verified"
+severity = "major"
+title = "Explicit resend after ambiguous admission lacks request-id reuse rule"
+detail = "The draft retains an ambiguously admitted snapshot and permits explicit resend, but does not specify whether that resend keeps its original requestId. Minting a new nonce defeats pi-durable request deduplication and can duplicate the message. Define identical-snapshot resend identity and tests."
+disposition = "fix-now"
+route = "review"
+response = "Specified retaining the requestId with the pending snapshot across disconnect and reusing it only for an explicit resend of that identical snapshot; changed or new submissions receive a new id. Added lost-ack same-id and single-admission verification."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+route = "review"
+response = "Specified retaining the requestId with the pending snapshot across disconnect and reusing it only for an explicit resend of that identical snapshot; changed or new submissions receive a new id. Added lost-ack same-id and single-admission verification."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Pi verified same-id explicit resend and the lost-ack single-admission test in the materialised design; this is not runtime evidence."
+
+[[finding]]
+id = "F-19"
+status = "verified"
+severity = "minor"
+title = "Retained resend snapshot needs complete payload identity"
+detail = "The request id binds content, normalized mode and three-way context, but resend wording does not explicitly require all three to match. A context-only change could lead to a mismatched-id refusal; define the tuple and test mode-only and context-only changes."
+disposition = "fix-now"
+response = "Defined retained snapshot identity as exact content, normalized mode and three-way context, with mode-only and context-only change tests."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "Defined retained snapshot identity as exact content, normalized mode and three-way context, with mode-only and context-only change tests."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Pi verified the full resend tuple and mode-only and context-only tests in the materialised design; no runtime proof."
+
+[[finding]]
+id = "F-20"
+status = "verified"
+severity = "major"
+title = "Room cwd change leaves model prompt describing stored cwd"
+detail = "src/cwd.ts renders agent.cwd as Current working directory; design changes room execution cwd but omits this model-facing prompt. Existing room conversation can claim stored /old while tools use home. Specify effective room cwd prompt, preserve host semantics, and test prompt against actual tool cwd and SATAN_CWD."
+disposition = "fix-now"
+route = "review"
+response = "Specified room-profile prompt cwd from configured room home via injected cwd extension; host keeps agent cwd. Added affected source and test selectors and tests for prompt, tool pwd and SATAN_CWD consistency."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+route = "review"
+response = "Specified room-profile prompt cwd from configured room home via injected cwd extension; host keeps agent cwd. Added affected source and test selectors and tests for prompt, tool pwd and SATAN_CWD consistency."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Pi independently rechecked the current materialised design against this response; verification is design conformance, not runtime proof."
+
+[[finding]]
+id = "F-21"
+status = "verified"
+severity = "major"
+title = "Request-id envelope and validation scope are unspecified"
+detail = "Design gives digest input but not nonce/digest requestId grammar, bounds, validation on negotiated inputs or legacy handling. Define a self-contained verifiable id so changed payload is rejected even after restart, preserve legacy ids and test exact vectors, malformed ids, restart and same-id retry."
+disposition = "fix-now"
+route = "review"
+response = "Specified self-contained 97-byte lowercase-hex nonce.digest grammar, validation of syntax and payload digest before pi-durable on every negotiated submission including after restart, legacy behavior and test vectors. No server-side map is relied upon."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+route = "review"
+response = "Specified self-contained 97-byte lowercase-hex nonce.digest grammar, validation of syntax and payload digest before pi-durable on every negotiated submission including after restart, legacy behavior and test vectors. No server-side map is relied upon."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Pi independently rechecked the current materialised design against this response; verification is design conformance, not runtime proof."
+
+[[finding]]
+id = "F-22"
+status = "verified"
+severity = "major"
+title = "Capability acknowledgement and connection state lack wire contract"
+detail = "The design requires affirmative sl013-v1 acknowledgement and gating but does not define attach request and acknowledgement fields or per-connection state. Define exact negotiation, fail-closed behavior, root attachment and old/new skew tests."
+disposition = "fix-now"
+route = "review"
+response = "Specified capabilities array in request and affirmative attached acknowledgement, root support, per-connection grant gating, strict failure and exact mixed-version tests."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+route = "review"
+response = "Specified capabilities array in request and affirmative attached acknowledgement, root support, per-connection grant gating, strict failure and exact mixed-version tests."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Pi independently rechecked the current materialised design against this response; verification is design conformance, not runtime proof."
+
+[[finding]]
+id = "F-23"
+status = "verified"
+severity = "minor"
+title = "Old-daemon capability refusal needs actionable skew reporting"
+detail = "src/request.ts skew recognition does not recognize capabilities. The design requires restart/update guidance when an old daemon refuses the new attach field. Specify a dedicated refusal or updated skew recognition and tests."
+disposition = "fix-now"
+response = "Specified mapping old-daemon unknown capabilities refusal to actionable restart/update guidance and an associated test; added src/request.ts to code impact."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "Specified mapping old-daemon unknown capabilities refusal to actionable restart/update guidance and an associated test; added src/request.ts to code impact."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Pi independently rechecked the current materialised design against this response; verification is design conformance, not runtime proof."
+
+[[finding]]
+id = "F-24"
+status = "withdrawn"
+severity = "minor"
+title = "Check claimed host-note input versus write mismatch"
+detail = "Pi suggested host notes may appear as queued input rather than write and pollute queue/origin. Verify which submission type the design actually specifies and the harness implements before adopting this claim."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "withdraw"
+role = "raiser"
+note = "The draft explicitly requires a separate model-visible write, not an input with a custom entry. Installed pi-durable inbox.js places write submissions as mode write; src/threads/admission.ts recognizes pi.user and reset, skips unknown kinds. A custom-input hypothetical does not describe the proposed design. Existing tests still cover queue exclusion and origin."
+
+[[finding]]
+id = "F-25"
+status = "verified"
+severity = "minor"
+title = "Old attach executable failure detection is unspecified"
+detail = "New Emacs must identify an old attach executable refusing --emacs-v1 without parsing its diagnostic as v1 JSON, and retain the draft. Specify startup detection, message, timeout and skew tests."
+disposition = "fix-now"
+response = "Specified bounded first typed hello from the new executable before socket resolution, pre-hello diagnostic buffering, timeout/refusal handling and draft retention, with executable-skew tests."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "Specified bounded first typed hello from the new executable before socket resolution, pre-hello diagnostic buffering, timeout/refusal handling and draft retention, with executable-skew tests."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Pi independently rechecked the current materialised design against this response; verification is design conformance, not runtime proof."
+
+[[finding]]
+id = "F-26"
+status = "verified"
+severity = "major"
+title = "Same-id retry can refer to a previously withdrawn submission"
+detail = "pi-durable admitSubmission maps an existing unanswered record to internal done, while Submission.status exposes the actual record. If a withdrawn same-id retry is reported as accepted, the draft can be cleared although no new input was queued. Define receipt and acknowledgement from authoritative status, retaining recoverable text for unanswered or unknown outcomes and test abort plus retry."
+disposition = "fix-now"
+route = "review"
+response = "Require actual handle status, distinguish unanswered before/after placement from queued/placed/done/unknown, and retain the draft for unanswered or unknown. Add withdrawal and retry tests; the internal dedup return is not treated as actual admission."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+route = "review"
+response = "Require actual handle status, distinguish unanswered before/after placement from queued/placed/done/unknown, and retain the draft for unanswered or unknown. Add withdrawal and retry tests; the internal dedup return is not treated as actual admission."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Pi independently verified the design response against the materialised text and installed status API; no runtime proof."
+
+[[finding]]
+id = "F-27"
+status = "verified"
+severity = "major"
+title = "Pending retries are not bound to their original conversation"
+detail = "pi-durable request-id deduplication is conversation-scoped, while the pending retry contract does not bind the retained snapshot to its original conversation. Retrying the id in another conversation can create an unintended second input. Bind pending identity to the original profile and conversation, refuse cross-target replay, and test lost-ack switch and reconnect."
+disposition = "fix-now"
+route = "review"
+response = "Bind retained snapshot to profile and conversation as well as id and tuple; refuse same-id replay on a different or unconfirmed target, require a deliberate new submission for another target, and test switching."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+route = "review"
+response = "Bind retained snapshot to profile and conversation as well as id and tuple; refuse same-id replay on a different or unconfirmed target, require a deliberate new submission for another target, and test switching."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Pi independently verified the design response against the materialised text and installed status API; no runtime proof."
+
+[[finding]]
+id = "F-28"
+status = "verified"
+severity = "major"
+title = "Queued operator withdrawal can disappear after draft clearance"
+detail = "The design clears an acknowledged draft on admission while queue row removal does not identify settlement. An input subsequently withdrawn before placement may vanish silently. Define an authoritative status/notice and recovery path, including watcher loss/reconnect and preserving later edits."
+disposition = "fix-now"
+route = "review"
+response = "Retain recoverable queued copies, follow authoritative status and terminal settlement, re-read status on view changes, reconcile after reconnect, report unknown on watch loss, and never overwrite newer drafts. Explicitly limit in-memory recovery and resource use."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+route = "review"
+response = "Retain recoverable queued copies, follow authoritative status and terminal settlement, re-read status on view changes, reconcile after reconnect, report unknown on watch loss, and never overwrite newer drafts. Explicitly limit in-memory recovery and resource use."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Pi independently verified the design response against the materialised text and installed status API; no runtime proof."
+
+[[finding]]
+id = "F-29"
+status = "verified"
+severity = "minor"
+title = "Settlement record wire shape and bounds are unspecified"
+detail = "The queue section lists a settlement record and identifies correlation fields, but its exact status vocabulary, fields, escaping and byte bound are not specified. Define the frame shape and handling of malformed, oversized and unknown settlement records so recovery does not depend on inference."
+disposition = "fix-now"
+response = "Unified invalid and oversized frames as fatal to attachment with all unresolved submissions unknown and recoverable; gated settlement on sl013-v1; made submission conditional for refusal and unknown; defined shared connection revision, safe UTF-8 truncation and interleaving tests."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "Defined admission and settlement JSON fields, correlation, status vocabulary, bounded reason and frame size, revision and reconnect handling, malformed and target-mismatch handling, and serialization tests."
+
+[[finding.turn]]
+act = "contest"
+role = "raiser"
+note = "Pi identified unresolved frame-failure, settlement-gating and refusal-shape contradictions, plus revision scope ambiguity. Correct them before verification."
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "Unified invalid and oversized frames as fatal to attachment with all unresolved submissions unknown and recoverable; gated settlement on sl013-v1; made submission conditional for refusal and unknown; defined shared connection revision, safe UTF-8 truncation and interleaving tests."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Pi independently verified the corrected materialised contract after contest, including fatal frame handling, negotiated gating, optional submission ids and shared revision ordering; no runtime verification."
+
+# Findings are append-only `[[finding]]` tables, added by `review raise`.
+# Empty here at creation — a fresh review is Active, awaiting the raiser.

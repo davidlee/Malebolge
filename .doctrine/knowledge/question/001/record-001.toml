@@ -1,0 +1,31 @@
+schema = "doctrine.knowledge"
+version = 1
+
+id = 1
+slug = "host-context-note-ordering"
+title = "How can host context notes be ordered with submitted inputs?"
+record_kind = "question"
+status = "answered"
+created = "2026-10-31"
+updated = "2026-10-31"
+tags = []
+
+[facet]                         # every field typed; seeded empty (captured later)
+question = "How can optional host context notes be paired and compared with operator submissions safely across concurrent clients, queueing, cancellation, retry and compaction?"
+why_matters = "A stale or omitted note can associate an operator message with the wrong host path. Scanning entries before a separate submit is not atomic; user accepts occasional redundant notes under uncertainty."
+answer = "Serialize host-context submissions per conversation in the daemon and send a model-visible note when the selected path changes, including an explicit clear. Invalidate the comparison and resend after reconnect, cancellation, compaction or uncertain state. Separate queued notes can precede their messages or survive cancellation; exact per-message placement is not guaranteed. Ordinary unchanged paths do not repeat notes."
+answered_by = "operator, SL-013 design"
+answered_on = "2026-10-31"
+
+[evidence]                      # free-text citations (supports / contradicts / notes)
+supports    = []
+contradicts = []
+notes       = []
+
+[relationships]                 # verb-written edges (set by doctrine supersede)
+supersedes    = []   # record ids this one replaces (set by doctrine supersede)
+superseded_by = []   # set on superseded predecessor (verb-written)
+
+[[relation]]
+label = "shapes"
+target = "SL-013"
