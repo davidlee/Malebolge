@@ -132,14 +132,15 @@
     # This root's quotient forms (`just quotient-forms`, then `quotient allow`):
     # the host's machine-default forms carry no toolchain by rule, so a pi
     # delegate could edit here but not run the gate. These add `shellPkgs`
-    # (node, just) to the machine default's base tools. No project env, no
-    # persisted home.
+    # (node, just) to the machine default's base tools, and emacs-nox for
+    # `just ert` (Gnus and Org are built in). No project env, no persisted
+    # home.
     quotientForms = pkgs: let
       jailLib = agents.lib.${pkgs.stdenv.hostPlatform.system}.mkJailedAgents {};
       family = jailLib.quotientFormFamily {
         inherit quotient;
         prefix = "quotient";
-        packages = jailLib.commonPkgs ++ shellPkgs pkgs;
+        packages = jailLib.commonPkgs ++ shellPkgs pkgs ++ [pkgs.emacs-nox];
       };
     in
       pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
