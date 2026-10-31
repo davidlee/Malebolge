@@ -1,0 +1,18 @@
+schema = "doctrine.observation"
+schema_version = 1
+uid = "01a18f9c-cff0-7651-9c2c-668182d998dc"
+recorded_at = "2026-10-31T01:39:41.169015447Z"
+kind = "friction"
+summary = "Concurrent pi test and code runs from one spec: the test writer read the finished code mid-run"
+detail = "SL-012 PHASE-05: the code run finished first; the test run then saw it and reported green. Contract independence weakened; mitigated by orchestrator mutation testing (one weak test found). Sequence tests before code, or forbid reading the module in the test brief."
+
+[facets.execution]
+schema_version = 1
+interface = "cli"
+interface_origin = "automatic"
+product_surface = "doctrine"
+product_surface_origin = "automatic"
+command = "observation record"
+command_origin = "automatic"
+repository_context = "primary"
+repository_context_origin = "automatic"

@@ -103,6 +103,14 @@ One line per envelope decision: phase · what · why · tier (decided / deferred
 - PHASE-04 · any MailSourceError on a withheld-line read drops the id into withheld_missing (not only not-found) · design says "no longer in the store"; the count is visible and agent reads still refuse on source failure · decided (flag for audit)
 - PHASE-04 · R5 source failure re-raised as MailSourceError(failure, "mail_propose: line N: <source message>"); all line targets resolved before any read · prefix keeps the tool name like planInputOf's refusals; flowchart order · decided
 - PHASE-04 · usableMessageIdOf exported from plans.ts (was private) · tool needs the rule before classification; no duplicate · decided
+- PHASE-05 · `malebolge-mail--plan-of OBJECT FILE` (design writes one arg); act-record takes TIME last · the id/stem check and the error need the file; design says time is passed in · decided (flag for audit)
+- PHASE-05 · reader also checks `created_at`/`date` against source.ts's RFC 3339 shape, non-empty `mailboxes`, move needs a target · renderer parses dates and builds the link group from the first mailbox · decided
+- PHASE-05 · link group = `nnimap+<server>:<first mailbox of the message>` · design sec-6 leaves which mailbox open · decided (flag for audit)
+- PHASE-05 · review F-1: org-open-at-point-functions hook instead of remaps (mouse-3, TAB, direct calls bypassed remap) · design sec-6 says "rebinds"; the hook is what stops org following plan text · decided (flag for audit)
+- PHASE-05 · review F-2/F-7/F-8: babel confirm that refuses, org-pretty-entities/hide-emphasis off, LTR paragraphs, org/outline/text mode hooks not run · plan text could run inline babel / re-hide or reorder text / meet the operator's minor modes · decided (flag for audit)
+- PHASE-05 · review F-3: refuse a symlinked acts.jsonl or dismissed/ in the jail-writable plans dir (TOCTOU residual remains) · sec-4 (DEC-110) weighed forged plans, not symlinks; moving acts/dismissed out of the jail bind is a design choice for the operator · decided mitigation; design gap deferred to audit
+- PHASE-05 · review F-6: reader requires keys present, target iff move/archive/delete, null rationale iff none, one `none` line last, withheld reason enum · design sec-3 types; an archive line with no target must not reach Gnus (PHASE-06) · decided
+- PHASE-05 · C-u label shows raw `created_at` (ms) instead of minutes · minute labels collide · decided
 
 ## Implementation passes
 
@@ -112,3 +120,6 @@ One line per envelope decision: phase · what · why · tier (decided / deferred
 - PHASE-03 · pi implement (code) · src/mail/plan-store.ts, src/config.ts · $0.01 · correct first pass; one doc comment said "the mail tools" for mail_propose (fixed) · negative controls: `..` prefix, rename-for-link, 0o644 each caught
 - PHASE-04 · Sonnet (capsule-worker) · propose.test.ts (50 tests), fixtures (memoryPlanStore, readById), tool-count tests · red for the right reason; sentinel-prefixed agent values make "repeats no agent value" checkable; pinned classify order (plan order)
 - PHASE-04 · pi implement · tools.ts, extension.ts, daemon-start.ts, plans.ts export · $0.07, 35 requests · green first pass, no test edits · negative controls: 7 mutations (screen record, withheld count, line prefix, none-line exemption, agent-id repeat, overflow, maxBytes 0) each caught
+- PHASE-05 · pi implement ×2 concurrent from one spec (tests; code) · test file 46 tests, code 982 lines · $0.13 + $0.16 · both green first pass; the test run saw the code mid-run (it landed first), so I ran my own mutations: one weak test (other-line records used other message ids) strengthened
+- PHASE-05 · Opus (general-purpose, read-only) · trust-boundary review of reader/renderer/mode · F-1..F-10: text rules and link property sound (19-subject fuzz); holes in org's own opening (mouse-3, TAB, direct calls bypass remaps), inline Babel via C-c C-c, symlinks in the jail-writable plans dir, loose reader, display tricks, operator mode hooks — all accepted and fixed
+- PHASE-05 · pi implement (continuation) · review fixes, 13 new tests red first · $0.17, hit the request ceiling with one test wrong (a `let` inside the buffer bound the buffer-local babel guard away) — fixed by me; negative controls on every fix caught

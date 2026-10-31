@@ -1,0 +1,997 @@
+;;; malebolge-mail.el --- Read and act on mail plans from malebolge -*- lexical-binding: t; -*-
+
+;;; Commentary:
+
+;; Read and act on mail plans written by the malebolge daemon.
+;;
+;; A plan is a JSON file in `malebolge-mail-plans-directory'.  It is
+;; untrusted: any process that can write that directory can forge one, and
+;; every string inside it (subjects, sender names, the agent's rationale)
+;; is written by someone else.  Two rules keep that text harmless on
+;; screen:
+;;
+;; - Every plan string the renderer inserts goes through
+;;   `malebolge-mail--foreign-line' (runs of control, format, separator
+;;   and space characters become one space; long text keeps its first
+;;   MAX-1 code points and an ellipsis) and then
+;;   `malebolge-mail--org-safe' ("[[" and "]]" are split, "|" becomes a
+;;   broken bar, and a leading "*" or "#" gains a leading space).  So no
+;;   plan text can start a heading, split a table row, or form a bracket
+;;   link.
+;;
+;; - Only links the renderer makes are followable.  It builds each one
+;;   with `org-link-make-string' from the opaque target
+;;   "malebolge-mail:<line>.<n>" and puts the property
+;;   `malebolge-mail-link' on it, holding (GROUP . MESSAGE-ID).
+;;   `malebolge-mail-follow' reads that property, never buffer text, and
+;;   refuses anything else.  The mode routes every org opening
+;;   (`C-c C-o', mouse, TAB, direct calls of `org-open-at-point') through
+;;   it via `org-open-at-point-functions', refuses Babel evaluation, and
+;;   runs none of the operator's org/outline/text mode hooks, so org never
+;;   acts on text in a plan.
+;;
+;; The reader validates every field before a plan is rendered or listed
+;; (`malebolge-mail--plan-of'); an invalid plan signals
+;; `malebolge-mail-invalid-plan' and is skipped, named in a message.
+;; Rendering is a pure function of the validated plan, the act records
+;; and the server name.  I/O happens only in reading JSON and the act
+;; log, appending an act, listing plans, and the commands.
+;;
+;; Gnus is not loaded until a link is followed.
+;;
+;; Keys in `malebolge-mail-plan-mode':
+;;   C-c C-o  follow the link at point (renderer-made links only)
+;;   g        re-read the act log and re-render, keeping the line
+;;   d        dismiss the plan (after confirmation, move it to dismissed/)
+;;   q        bury the window
+;; RET is left unbound for staging a line (a later phase).
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'json)
+(require 'ol)
+(require 'org)
+(require 'subr-x)
+
+(declare-function org-gnus-follow-link "ol-gnus" (&optional group article))
+
+(defgroup malebolge-mail nil
+  "Read and act on mail plans written by malebolge."
+  :group 'malebolge
+  :prefix "malebolge-mail-")
+
+(defcustom malebolge-mail-plans-directory nil
+  "Directory holding the mail plans written by the malebolge daemon.
+There is no default: an unset value is a `user-error' naming this
+variable.  Set it to the directory the daemon writes plans into."
+  :type '(choice (const :tag "Unset" nil) directory))
+
+(defcustom malebolge-mail-server "fastmail"
+  "Gnus IMAP server name the plan's mailboxes live on."
+  :type 'string)
+
+;;; Settings
+
+(defun malebolge-mail--plans-directory ()
+  "Return `malebolge-mail-plans-directory', expanded.
+Signal `user-error' naming the variable when it is unset."
+  (unless malebolge-mail-plans-directory
+    (user-error "Set `malebolge-mail-plans-directory' to the mail plans directory"))
+  (expand-file-name malebolge-mail-plans-directory))
+
+;;; JSON
+
+(defun malebolge-mail--read-json (file)
+  "Parse FILE as UTF-8 JSON and return it as alists and lists.
+Object keys become symbols, JSON null becomes `:null' and false
+becomes `:false'."
+  (with-temp-buffer
+    (let ((coding-system-for-read 'utf-8))
+      (insert-file-contents file))
+    (goto-char (point-min))
+    (json-parse-buffer :object-type 'alist
+                       :array-type 'list
+                       :null-object :null
+                       :false-object :false)))
+
+;;; Text rules
+
+(defconst malebolge-mail--foreign-categories '(Cc Cf Zl Zp Zs)
+  "Unicode general categories `malebolge-mail--foreign-line' replaces.")
+
+(defun malebolge-mail--foreign-char-p (char)
+  "Non-nil when CHAR is a control, format, separator or space character."
+  (memq (get-char-code-property char 'general-category)
+        malebolge-mail--foreign-categories))
+
+(defun malebolge-mail--foreign-line (text max)
+  "Turn foreign TEXT into at most MAX characters of one line.
+Each run of control, format, separator or space characters becomes
+one space, the ends are trimmed, and longer text keeps its first
+MAX-1 code points plus an ellipsis."
+  (let ((out nil)
+        (pending-space nil))
+    (dolist (char (string-to-list text))
+      (if (malebolge-mail--foreign-char-p char)
+          (setq pending-space t)
+        (when (and pending-space out)
+          (push ?\s out))
+        (setq pending-space nil)
+        (push char out)))
+    (let ((line (apply #'string (nreverse out))))
+      (if (> (length line) max)
+          (concat (substring line 0 (max 0 (1- max))) "\u2026")
+        line))))
+
+(defun malebolge-mail--message-id-p (text)
+  "Non-nil when TEXT is a Message-ID the plan reader accepts.
+It is 1 to 998 printable ASCII characters, contains none of `<',
+`>', a double quote or a backslash, and does not start with `/'
+\(gnus-search would take that as a regexp delimiter)."
+  (and (stringp text)
+       (<= 1 (length text) 998)
+       (not (eq (aref text 0) ?/))
+       (cl-every (lambda (char)
+                   (and (<= ?! char)
+                        (<= char ?~)
+                        (not (memq char '(?< ?> ?\" ?\\)))))
+                 (string-to-list text))))
+
+(defun malebolge-mail--org-safe (text)
+  "Make TEXT safe to insert into an org document.
+Split every \"[[\" and \"]]\", replace \"|\" with a broken bar, and
+give a leading \"*\" or \"#\" one leading space."
+  (let ((out text))
+    (while (string-match-p "\\[\\[" out)
+      (setq out (replace-regexp-in-string "\\[\\[" "[ [" out t t)))
+    (while (string-match-p "\\]\\]" out)
+      (setq out (replace-regexp-in-string "\\]\\]" "] ]" out t t)))
+    (setq out (replace-regexp-in-string "|" "\u00a6" out t t))
+    (when (and (> (length out) 0)
+               (memq (aref out 0) '(?* ?#)))
+      (setq out (concat " " out)))
+    out))
+
+(defun malebolge-mail--untrusted (text max)
+  "Return TEXT after both text rules, at most MAX characters.
+TEXT is any plan string; nil is the empty string."
+  (malebolge-mail--org-safe
+   (malebolge-mail--foreign-line (if (stringp text) text "") max)))
+
+(defun malebolge-mail--imap-path-p (text)
+  "Non-nil when TEXT is an IMAP path the plan reader accepts.
+It is 1 to 255 characters of general categories L, M, N, P, S or
+Zs, with no double quote and no backslash."
+  (and (stringp text)
+       (<= 1 (length text) 255)
+       (cl-every (lambda (char)
+                   (and (not (memq char '(?\" ?\\)))
+                        (let ((category
+                               (get-char-code-property char 'general-category)))
+                          (and category
+                               (or (eq category 'Zs)
+                                   (memq (aref (symbol-name category) 0)
+                                         '(?L ?M ?N ?P ?S)))))))
+                 (string-to-list text))))
+
+;;; The validating reader
+
+(define-error 'malebolge-mail-invalid-plan "Invalid mail plan")
+
+(defconst malebolge-mail--actions
+  '("move" "archive" "delete" "mark_read" "mark_unread" "flag" "unflag" "none")
+  "Actions a plan line may carry.")
+
+(defconst malebolge-mail--rfc3339-regexp
+  (concat "\\`"
+          "\\([0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}"
+          "T[0-9]\\{2\\}:[0-9]\\{2\\}:[0-9]\\{2\\}\\)"
+          "\\(\\.[0-9]+\\)?"
+          "\\(Z\\|[+-][0-9]\\{2\\}:[0-9]\\{2\\}\\)"
+          "\\'")
+  "RFC 3339 timestamp.
+Group 1 is the seconds part, group 2 the optional fraction, group 3
+the offset.")
+
+(defconst malebolge-mail--withheld-reasons
+  '("reported" "unclassified" "missing_question" "hostile")
+  "Reasons a withheld message may carry.")
+
+(defun malebolge-mail--invalid (file reason)
+  "Signal `malebolge-mail-invalid-plan' for FILE with REASON."
+  (signal 'malebolge-mail-invalid-plan (list file reason)))
+
+(defun malebolge-mail--object-p (value)
+  "Non-nil when VALUE is a JSON object: a non-empty alist.
+An empty array or object parses to nil, which is not an object."
+  (and (consp value)
+       (cl-every #'consp value)))
+
+(defun malebolge-mail--required (alist key what file)
+  "Return the value of KEY in ALIST, signalling when KEY is absent.
+WHAT names the field in the error."
+  (let ((pair (assq key alist)))
+    (unless pair
+      (malebolge-mail--invalid file (format "%s is missing" what)))
+    (cdr pair)))
+
+(defun malebolge-mail--target-path (target)
+  "Return TARGET's imap_path, or nil when TARGET is null."
+  (when (malebolge-mail--object-p target)
+    (alist-get 'imap_path target)))
+
+(defun malebolge-mail--validate-target (file target)
+  "Validate TARGET in FILE, a non-null target object."
+  (unless (malebolge-mail--object-p target)
+    (malebolge-mail--invalid file "line target is not a JSON object"))
+  (unless (stringp (alist-get 'mailbox_id target))
+    (malebolge-mail--invalid file "line target mailbox_id is not a string"))
+  (unless (malebolge-mail--imap-path-p (alist-get 'imap_path target))
+    (malebolge-mail--invalid file "line target imap_path is not a valid path")))
+
+(defun malebolge-mail--validate-withheld (file withheld)
+  "Validate WITHHELD in FILE, a non-null withheld object."
+  (unless (malebolge-mail--object-p withheld)
+    (malebolge-mail--invalid file "message withheld is not a JSON object"))
+  (unless (member (alist-get 'reason withheld) malebolge-mail--withheld-reasons)
+    (malebolge-mail--invalid file "message withheld reason is not a known reason"))
+  (unless (stringp (alist-get 'detail withheld))
+    (malebolge-mail--invalid file "message withheld detail is not a string")))
+
+(defun malebolge-mail--validate-from (file from)
+  "Validate FROM in FILE, a non-null from object."
+  (unless (malebolge-mail--object-p from)
+    (malebolge-mail--invalid file "message from is not a JSON object"))
+  (let ((name (malebolge-mail--required from 'name "message from name" file)))
+    (unless (or (eq name :null) (stringp name))
+      (malebolge-mail--invalid file "message from name is not a string or null")))
+  (unless (stringp (alist-get 'email from))
+    (malebolge-mail--invalid file "message from email is not a string")))
+
+(defun malebolge-mail--validate-message (file message)
+  "Validate MESSAGE, one snapshot in the plan in FILE."
+  (unless (malebolge-mail--object-p message)
+    (malebolge-mail--invalid file "message is not a JSON object"))
+  (let ((id (alist-get 'id message))
+        (mailboxes (alist-get 'mailboxes message))
+        (date (alist-get 'date message))
+        (withheld (malebolge-mail--required
+                   message 'withheld "message withheld" file))
+        (from (malebolge-mail--required message 'from "message from" file))
+        (subject (malebolge-mail--required
+                  message 'subject "message subject" file)))
+    (unless (and (stringp id) (> (length id) 0))
+      (malebolge-mail--invalid file "message id is not a non-empty string"))
+    (unless (malebolge-mail--message-id-p (alist-get 'message_id message))
+      (malebolge-mail--invalid file "message_id is not usable"))
+    (unless (and (listp mailboxes)
+                 (consp mailboxes)
+                 (cl-every #'malebolge-mail--imap-path-p mailboxes))
+      (malebolge-mail--invalid file "message mailboxes are not valid paths"))
+    (dolist (flag (list (alist-get 'seen message) (alist-get 'flagged message)))
+      (unless (or (eq flag t) (eq flag :false))
+        (malebolge-mail--invalid file "message seen/flagged is not a boolean")))
+    (unless (eq withheld :null)
+      (malebolge-mail--validate-withheld file withheld))
+    (unless (eq from :null)
+      (malebolge-mail--validate-from file from))
+    (unless (or (eq subject :null) (stringp subject))
+      (malebolge-mail--invalid file "message subject is not a string or null"))
+    (unless (and (stringp date)
+                 (string-match-p malebolge-mail--rfc3339-regexp date))
+      (malebolge-mail--invalid file "message date is not an RFC 3339 timestamp"))))
+
+(defun malebolge-mail--validate-line (file line)
+  "Validate LINE, one plan line in FILE."
+  (unless (malebolge-mail--object-p line)
+    (malebolge-mail--invalid file "line is not a JSON object"))
+  (let ((number (malebolge-mail--required line 'line "line number" file))
+        (action (alist-get 'action line))
+        (target (malebolge-mail--required line 'target "line target" file))
+        (rationale (malebolge-mail--required
+                    line 'rationale "line rationale" file))
+        (messages (alist-get 'messages line)))
+    (unless (and (integerp number) (>= number 1))
+      (malebolge-mail--invalid file "line number is not a positive integer"))
+    (unless (and (stringp action) (member action malebolge-mail--actions))
+      (malebolge-mail--invalid file "line action is not a known action"))
+    (if (member action '("move" "archive" "delete"))
+        (malebolge-mail--validate-target file target)
+      (unless (eq target :null)
+        (malebolge-mail--invalid
+         file "only move, archive and delete lines take a target")))
+    (if (equal action "none")
+        (unless (eq rationale :null)
+          (malebolge-mail--invalid file "the none line has a rationale"))
+      (unless (stringp rationale)
+        (malebolge-mail--invalid file "rationale is not a string")))
+    (unless (and (listp messages) (consp messages))
+      (malebolge-mail--invalid file "line messages are not a non-empty list"))
+    (dolist (message messages)
+      (malebolge-mail--validate-message file message))))
+
+(defun malebolge-mail--plan-of (object file)
+  "Return OBJECT when it is a valid plan read from FILE.
+Otherwise signal `malebolge-mail-invalid-plan' with FILE and a
+reason string.  Never trust that the daemon wrote FILE."
+  (unless (malebolge-mail--object-p object)
+    (malebolge-mail--invalid file "plan is not a JSON object"))
+  (unless (equal (alist-get 'format object) "malebolge-mail-plan")
+    (malebolge-mail--invalid file "plan format is not malebolge-mail-plan"))
+  (unless (eql (alist-get 'version object) 1)
+    (malebolge-mail--invalid file "plan version is not 1"))
+  (let ((id (alist-get 'id object))
+        (conversation (alist-get 'conversation object))
+        (created (alist-get 'created_at object)))
+    (unless (and (stringp id)
+                 (string-match-p "\\`[A-Za-z0-9_-]\\{1,255\\}\\'" id))
+      (malebolge-mail--invalid file "plan id is not 1 to 255 name characters"))
+    (unless (and (stringp conversation)
+                 (string-match-p "\\`[A-Za-z0-9_-]\\{1,255\\}\\'" conversation))
+      (malebolge-mail--invalid file "plan conversation is not 1 to 255 name characters"))
+    (unless (and (string-suffix-p ".json" file)
+                 (equal id (file-name-base file)))
+      (malebolge-mail--invalid file "plan id does not match the file name"))
+    (unless (and (stringp created)
+                 (string-match-p malebolge-mail--rfc3339-regexp created))
+      (malebolge-mail--invalid file "plan created_at is not an RFC 3339 timestamp")))
+  (dolist (key '(withheld_missing withheld_overflow))
+    (let ((value (alist-get key object)))
+      (unless (and (integerp value) (>= value 0))
+        (malebolge-mail--invalid file "plan withheld count is not a natural number"))))
+  (let ((lines (alist-get 'lines object)))
+    (unless (and (listp lines) (consp lines))
+      (malebolge-mail--invalid file "plan lines are not a non-empty list"))
+    (dolist (line lines)
+      (malebolge-mail--validate-line file line))
+    (let ((numbers (sort (mapcar (lambda (line) (alist-get 'line line)) lines) #'<)))
+      (unless (equal numbers (number-sequence 1 (length lines)))
+        (malebolge-mail--invalid file "line numbers are not 1 to n, each once")))
+    (let ((none-lines (cl-remove-if-not
+                       (lambda (line) (equal (alist-get 'action line) "none"))
+                       lines)))
+      (when (> (length none-lines) 1)
+        (malebolge-mail--invalid file "more than one none line"))
+      (when (and none-lines
+                 (not (eq (car none-lines) (car (last lines)))))
+        (malebolge-mail--invalid file "the none line is not the last line"))))
+  object)
+
+(defun malebolge-mail--read-plan (file)
+  "Read and validate the plan in FILE.
+A parse error or an unreadable file is signalled as
+`malebolge-mail-invalid-plan' too."
+  (let ((object (condition-case err
+                    (malebolge-mail--read-json file)
+                  (error (malebolge-mail--invalid
+                          file
+                          (format "cannot read plan: %s"
+                                  (error-message-string err)))))))
+    (malebolge-mail--plan-of object file)))
+
+(defun malebolge-mail--plan-files (dir)
+  "Return the absolute names of the plans directly in DIR.
+Only names ending in .json and not starting with a dot; DIR itself
+is not searched, so nothing in its `dismissed/' directory appears."
+  (let ((dir (expand-file-name dir)))
+    (if (not (file-directory-p dir))
+        nil
+      (cl-remove-if-not
+       (lambda (file)
+         (and (file-regular-p file)
+              (string-suffix-p ".json" file)
+              (not (string-prefix-p "." (file-name-nondirectory file)))))
+       (directory-files dir t nil t)))))
+
+(defun malebolge-mail--stamp-time (stamp)
+  "Return the time value of RFC 3339 STAMP, fractions included, or nil."
+  (when (and (stringp stamp)
+             (string-match malebolge-mail--rfc3339-regexp stamp))
+    (let* ((base (date-to-time
+                  (concat (match-string 1 stamp) (match-string 3 stamp))))
+           (fraction (and (match-string 2 stamp)
+                          (string-to-number
+                           (concat "0." (match-string 2 stamp))))))
+      (+ (float-time base) (or fraction 0)))))
+
+(defun malebolge-mail--stamp-display (stamp format)
+  "Format RFC 3339 STAMP with FORMAT in local time.
+An unparsable value is shown as untrusted text instead."
+  (let ((time (malebolge-mail--stamp-time stamp)))
+    (if time
+        (format-time-string format time)
+      (malebolge-mail--untrusted (or stamp "") 255))))
+
+(defun malebolge-mail--newest-first (a b)
+  "Non-nil when plan entry A is newer than B, ties by plan id."
+  (let ((ta (malebolge-mail--stamp-time (alist-get 'created_at (cdr a))))
+        (tb (malebolge-mail--stamp-time (alist-get 'created_at (cdr b)))))
+    (cond ((< tb ta) t)
+          ((< ta tb) nil)
+          (t (string< (alist-get 'id (cdr a)) (alist-get 'id (cdr b)))))))
+
+(defun malebolge-mail--valid-plans (dir)
+  "Return (FILE . PLAN) for each valid plan in DIR, newest first.
+An invalid file is reported with `message' naming it and the reason,
+then skipped; it is never rendered or listed."
+  (let (plans)
+    (dolist (file (malebolge-mail--plan-files dir))
+      (condition-case err
+          (push (cons file (malebolge-mail--read-plan file)) plans)
+        (malebolge-mail-invalid-plan
+         (message "malebolge-mail: skipping %s: %s"
+                  file
+                  (or (nth 1 (cdr err)) "invalid plan")))))
+    (sort plans #'malebolge-mail--newest-first)))
+
+;;; Act record and log
+
+(defun malebolge-mail--act-record (plan-id line message-id act from to result via time)
+  "Build one act record; nil arguments become `:null'.
+The record has exactly the keys version, time, plan, line,
+message_id, act, from, to, result and via, in that order."
+  (list (cons 'version 1)
+        (cons 'time (or time :null))
+        (cons 'plan (or plan-id :null))
+        (cons 'line (or line :null))
+        (cons 'message_id (or message-id :null))
+        (cons 'act (or act :null))
+        (cons 'from (or from :null))
+        (cons 'to (or to :null))
+        (cons 'result (or result :null))
+        (cons 'via (or via :null))))
+
+(defun malebolge-mail--now ()
+  "Return the current UTC time as YYYY-MM-DDTHH:MM:SS.mmmZ."
+  (format-time-string "%Y-%m-%dT%H:%M:%S.%3NZ" nil t))
+
+(defun malebolge-mail--acts-file ()
+  "Return the absolute name of the act log in the plans directory."
+  (expand-file-name "acts.jsonl" (malebolge-mail--plans-directory)))
+
+(defun malebolge-mail--append-act (record)
+  "Append RECORD to the act log as one JSON line.
+A failure is a `display-warning'; this never signals and is never
+silent.  A symlinked act log is refused: the plans directory is
+writable by the agent's jail, so a planted link must not choose the
+file that is appended to."
+  (condition-case err
+      (let ((file (malebolge-mail--acts-file)))
+        (when (file-symlink-p file)
+          (user-error "Refusing to append to the symlinked act log %s" file))
+        (with-temp-buffer
+          (let ((coding-system-for-write 'utf-8-unix))
+            (insert (json-serialize record) "\n")
+            (write-region (point-min) (point-max) file 'append 'silent))))
+    (error
+     (display-warning
+      'malebolge-mail
+      (format "Could not append a mail act record: %s" (error-message-string err))
+      :warning))))
+
+(defun malebolge-mail--read-acts (plan-id)
+  "Return the act records for PLAN-ID, in file order.
+A missing act log is no records; a line that is not a JSON object is
+skipped (the log lives where the agent's jail can write)."
+  (let ((file (malebolge-mail--acts-file)))
+    (if (not (file-readable-p file))
+        nil
+      (let ((text (with-temp-buffer
+                    (let ((coding-system-for-read 'utf-8))
+                      (insert-file-contents file))
+                    (buffer-string)))
+            (records nil))
+        (dolist (line (split-string text "\n" t))
+          (unless (string-empty-p (string-trim line))
+            (let ((record (ignore-errors
+                            (json-parse-string line
+                                               :object-type 'alist
+                                               :array-type 'list
+                                               :null-object :null
+                                               :false-object :false))))
+              (when (and (malebolge-mail--object-p record)
+                         (equal (alist-get 'plan record) plan-id))
+                (push record records)))))
+        (nreverse records)))))
+
+;;; Line status
+
+(defun malebolge-mail--companion-p (action act)
+  "Non-nil when ACT is a companion record of ACTION.
+Gnus pushes a read mark with a flag change and an unread mark with an
+unflag change; those records say nothing about the line itself."
+  (or (and (equal action "flag") (equal act "mark_read"))
+      (and (equal action "unflag") (equal act "mark_unread"))))
+
+(defun malebolge-mail--line-records (line acts)
+  "Return ACTS that belong to LINE and are not companion records."
+  (let ((number (alist-get 'line line))
+        (action (alist-get 'action line)))
+    (cl-remove-if-not
+     (lambda (record)
+       (and (eql (alist-get 'line record) number)
+            (not (malebolge-mail--companion-p action (alist-get 'act record)))))
+     acts)))
+
+(defun malebolge-mail--latest-record (message-id records)
+  "Return the last record in RECORDS for MESSAGE-ID, or nil."
+  (let (latest)
+    (dolist (record records)
+      (when (equal (alist-get 'message_id record) message-id)
+        (setq latest record)))
+    latest))
+
+(defun malebolge-mail--record-matches-p (action line record)
+  "Non-nil when RECORD carries out ACTION for LINE."
+  (let ((act (alist-get 'act record)))
+    (cond
+     ((member action '("move" "archive" "delete"))
+      (let ((path (malebolge-mail--target-path (alist-get 'target line))))
+        (and (equal act "move")
+             (stringp path)
+             (equal (alist-get 'to record) path))))
+     (t (equal act action)))))
+
+(defun malebolge-mail--line-status (line acts)
+  "Return LINE's status symbol from the act records ACTS.
+One of `not_applied', `applied', `failed' or `varied', with
+`failed' above `varied' above `applied'; `none' lines have none."
+  (let ((action (alist-get 'action line)))
+    (unless (equal action "none")
+      (let* ((records (malebolge-mail--line-records line acts))
+             (latest (mapcar (lambda (message)
+                               (malebolge-mail--latest-record
+                                (alist-get 'message_id message) records))
+                             (alist-get 'messages line))))
+        (cond
+         ((cl-every #'null latest) 'not_applied)
+         ((cl-some (lambda (record)
+                     (and record
+                          (member (alist-get 'result record)
+                                  '("failed" "not_found"))))
+                   latest)
+          'failed)
+         ((cl-every (lambda (record)
+                      (and record
+                           (equal (alist-get 'result record) "ok")
+                           (malebolge-mail--record-matches-p action line record)))
+                    latest)
+          'applied)
+         (t 'varied))))))
+
+;;; Renderer
+
+(defconst malebolge-mail--explanation
+  "Agent text is quoted \u27ea\u2026\u27eb. Senders, subjects and dates come from the mail store."
+  "The fixed explanation line under a plan's title.")
+
+(defconst malebolge-mail--action-order
+  '("delete" "move" "archive" "mark_unread" "mark_read" "unflag" "flag" "none")
+  "Risk order of plan lines in the document, riskiest first.")
+
+(defun malebolge-mail--action-rank (action)
+  "Return ACTION's position in `malebolge-mail--action-order'."
+  (or (cl-position action malebolge-mail--action-order :test #'equal)
+      (length malebolge-mail--action-order)))
+
+(defun malebolge-mail--message-withheld-p (message)
+  "Non-nil when MESSAGE carries a withheld record."
+  (not (eq (alist-get 'withheld message) :null)))
+
+(defun malebolge-mail--withheld-count (line)
+  "Return how many of LINE's messages are withheld."
+  (cl-count-if #'malebolge-mail--message-withheld-p (alist-get 'messages line)))
+
+(defun malebolge-mail--withheld-string (message)
+  "Return MESSAGE's withheld column, untrusted and safe, or empty."
+  (let ((withheld (alist-get 'withheld message)))
+    (if (eq withheld :null)
+        ""
+      (concat "\u26a0 "
+              (malebolge-mail--untrusted (alist-get 'reason withheld) 255)
+              (let ((detail (alist-get 'detail withheld)))
+                (if (string-empty-p detail)
+                    ""
+                  (concat ": " (malebolge-mail--untrusted detail 255))))))))
+
+(defun malebolge-mail--sender-string (from)
+  "Return FROM as \"name <email>\", untrusted and safe."
+  (if (eq from :null)
+      ""
+    (let ((name (if (eq (alist-get 'name from) :null)
+                    ""
+                  (malebolge-mail--untrusted (alist-get 'name from) 128)))
+          (email (malebolge-mail--untrusted (alist-get 'email from) 254)))
+      (if (string-empty-p name)
+          email
+        (format "%s <%s>" name email)))))
+
+(defun malebolge-mail--sender-email (message)
+  "Return MESSAGE's sender email, raw, or the empty string."
+  (let ((from (alist-get 'from message)))
+    (if (eq from :null) "" (alist-get 'email from))))
+
+(defun malebolge-mail--subject-display (message)
+  "Return MESSAGE's subject after both text rules, or \"(no subject)\"."
+  (let* ((subject (alist-get 'subject message))
+         (clean (if (stringp subject)
+                    (malebolge-mail--untrusted subject 200)
+                  "")))
+    (if (string-empty-p clean) "(no subject)" clean)))
+
+(defun malebolge-mail--group (message server)
+  "Return the Gnus group naming MESSAGE's first mailbox on SERVER."
+  (concat "nnimap+" server ":" (car (alist-get 'mailboxes message))))
+
+(defun malebolge-mail--link (line-number index message server)
+  "Return a subject link for MESSAGE carrying `malebolge-mail-link'.
+The target is opaque; the property holds (GROUP . MESSAGE-ID)."
+  (propertize
+   (org-link-make-string (format "malebolge-mail:%d.%d" line-number index)
+                         (malebolge-mail--subject-display message))
+   'malebolge-mail-link
+   (cons (malebolge-mail--group message server)
+         (alist-get 'message_id message))))
+
+(defun malebolge-mail--message-row (line index message server)
+  "Return one table row for MESSAGE, the INDEXth message of LINE.
+The row holds the withheld reason, the sender, the subject link and
+the local date."
+  (concat "  | " (malebolge-mail--withheld-string message)
+          " | " (malebolge-mail--sender-string (alist-get 'from message))
+          " | " (malebolge-mail--link (alist-get 'line line) index message server)
+          " | " (malebolge-mail--stamp-display (alist-get 'date message) "%d %b")
+          " |\n"))
+
+(defun malebolge-mail--group-row (group)
+  "Return one unlinked row for GROUP, a (EMAIL . ENTRIES) pair."
+  (let* ((entries (cdr group))
+         (first (cdr (car entries)))
+         (count (length entries))
+         (subjects (mapcar (lambda (entry)
+                             (malebolge-mail--subject-display (cdr entry)))
+                           entries))
+         (shown (cl-subseq subjects 0 (min 2 count)))
+         (rest (- count (length shown)))
+         (subject-text (concat (mapconcat #'identity shown ", ")
+                               (if (> rest 0) (format ", +%d" rest) ""))))
+    (concat "  | " (malebolge-mail--sender-string (alist-get 'from first))
+            " | \u00d7" (number-to-string count)
+            " | " subject-text " |\n")))
+
+(defun malebolge-mail--grouped-rows (line server)
+  "Return LINE's rows when it has more than ten messages.
+Withheld messages get their own linked row; the rest are grouped by
+sender email, most messages first, with no links."
+  (let ((messages (alist-get 'messages line))
+        (withheld nil)
+        (groups nil)
+        (index 0))
+    (dolist (message messages)
+      (setq index (1+ index))
+      (if (malebolge-mail--message-withheld-p message)
+          (push (malebolge-mail--message-row line index message server) withheld)
+        (let* ((email (malebolge-mail--sender-email message))
+               (group (assoc email groups)))
+          (if group
+              (setcdr group (append (cdr group) (list (cons index message))))
+            (push (list email (cons index message)) groups)))))
+    (setq groups (nreverse groups))
+    (let* ((ranked (cl-loop for group in groups
+                            for position from 0
+                            collect (cons position group)))
+           (sorted (sort ranked
+                         (lambda (a b)
+                           (let ((ca (length (cddr a)))
+                                 (cb (length (cddr b))))
+                             (if (= ca cb)
+                                 (< (car a) (car b))
+                               (> ca cb)))))))
+      (concat (mapconcat #'identity (nreverse withheld) "")
+              (mapconcat (lambda (entry) (malebolge-mail--group-row (cdr entry)))
+                         sorted "")))))
+
+(defun malebolge-mail--rows (line server)
+  "Return LINE's message rows; group them when there are more than ten."
+  (let ((messages (alist-get 'messages line)))
+    (if (> (length messages) 10)
+        (malebolge-mail--grouped-rows line server)
+      (cl-loop for message in messages
+               for index from 1
+               concat (malebolge-mail--message-row line index message server)))))
+
+(defun malebolge-mail--heading (line acts)
+  "Return LINE's heading, carrying `malebolge-mail-line'."
+  (let* ((number (alist-get 'line line))
+         (action (alist-get 'action line))
+         (messages (alist-get 'messages line))
+         (count (length messages))
+         (withheld (malebolge-mail--withheld-count line))
+         (status (malebolge-mail--line-status line acts))
+         (path (malebolge-mail--target-path (alist-get 'target line)))
+         (text (if (equal action "none")
+                   (format "* WITHHELD, no action \u00b7 %d %s (added by malebolge)"
+                           count (if (= count 1) "msg" "msgs"))
+                 (concat "* " (upcase action)
+                         (if path
+                             (concat " \u2192 "
+                                     (malebolge-mail--untrusted path 255))
+                           "")
+                         (format " \u00b7 %d %s"
+                                 count (if (= count 1) "msg" "msgs"))
+                         (if (> withheld 0)
+                             (format " \u00b7 \u26a0 %d withheld" withheld)
+                           "")
+                         (cond ((equal action "flag")
+                                " (Gnus also marks it read)")
+                               ((equal action "unflag")
+                                " (Gnus leaves it unread)")
+                               (t ""))
+                         (if status (format "  :%s:" status) "")))))
+    (propertize text 'malebolge-mail-line number)))
+
+(defun malebolge-mail--rationale (line)
+  "Return LINE's quoted rationale line, or the empty string."
+  (let ((rationale (alist-get 'rationale line)))
+    (if (stringp rationale)
+        (concat "  \u27ea" (malebolge-mail--untrusted rationale 500) "\u27eb\n")
+      "")))
+
+(defun malebolge-mail--line-block (line acts server)
+  "Return LINE's heading, rationale and rows as one string."
+  (concat (malebolge-mail--heading line acts)
+          "\n"
+          (malebolge-mail--rationale line)
+          (malebolge-mail--rows line server)))
+
+(defun malebolge-mail--ordered-lines (plan)
+  "Return PLAN's lines in risk order, ties in line order."
+  (let ((indexed (cl-loop for line in (alist-get 'lines plan)
+                          for position from 0
+                          collect (cons position line))))
+    (mapcar #'cdr
+            (sort indexed
+                  (lambda (a b)
+                    (let ((ra (malebolge-mail--action-rank
+                               (alist-get 'action (cdr a))))
+                          (rb (malebolge-mail--action-rank
+                               (alist-get 'action (cdr b)))))
+                      (if (= ra rb)
+                          (< (car a) (car b))
+                        (< ra rb))))))))
+
+(defun malebolge-mail--title (plan)
+  "Return PLAN's title line, every plan string through both text rules."
+  (format "Mail plan %s \u00b7 conversation %s \u00b7 %s \u00b7 %d lines \u00b7 %d msgs"
+          (malebolge-mail--untrusted (alist-get 'id plan) 255)
+          (malebolge-mail--untrusted (alist-get 'conversation plan) 255)
+          (malebolge-mail--stamp-display (alist-get 'created_at plan)
+                                         "%d %b %H:%M")
+          (length (alist-get 'lines plan))
+          (cl-loop for line in (alist-get 'lines plan)
+                   sum (length (alist-get 'messages line)))))
+
+(defun malebolge-mail--plan-notes (plan)
+  "Return the notes under PLAN's title for its withheld counts."
+  (let ((missing (alist-get 'withheld_missing plan))
+        (overflow (alist-get 'withheld_overflow plan))
+        (notes nil))
+    (when (and (integerp missing) (> missing 0))
+      (push (format (concat "%d withheld message%s could not be included"
+                            " (no longer in the mail store, or no usable Message-ID)")
+                    missing (if (= missing 1) "" "s"))
+            notes))
+    (when (and (integerp overflow) (> overflow 0))
+      (push (format (concat "%d withheld message%s %s not included"
+                            " (the plan's message limit was reached)")
+                    overflow (if (= overflow 1) "" "s")
+                    (if (= overflow 1) "was" "were"))
+            notes))
+    (nreverse notes)))
+
+(defun malebolge-mail--render (plan acts server)
+  "Render PLAN with act records ACTS for SERVER, as propertized text.
+Pure: it reads no buffer and does no I/O.  Every plan-sourced string
+goes through both text rules, and only links this function makes
+carry `malebolge-mail-link'."
+  (concat (malebolge-mail--title plan)
+          "\n"
+          malebolge-mail--explanation
+          "\n"
+          (mapconcat (lambda (note) (concat note "\n"))
+                     (malebolge-mail--plan-notes plan)
+                     "")
+          (mapconcat (lambda (line)
+                       (malebolge-mail--line-block line acts server))
+                     (malebolge-mail--ordered-lines plan)
+                     "")))
+
+;;; Mode and commands
+
+(defvar-local malebolge-mail--plan nil
+  "The validated plan shown in this buffer.")
+
+(defvar-local malebolge-mail--plan-file nil
+  "Absolute name of the file this buffer's plan was read from.")
+
+(defvar malebolge-mail-plan-mode-map
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map org-mode-map)
+    map)
+  "Keymap for `malebolge-mail-plan-mode'.")
+
+(defun malebolge-mail--open-at-point ()
+  "Follow a renderer-made link at point, refusing anything else.
+This runs from `org-open-at-point-functions' before org's own
+opening, which it prevents by returning non-nil or signalling."
+  (malebolge-mail-follow)
+  t)
+
+(define-derived-mode malebolge-mail-plan-mode org-mode "Malebolge-Mail"
+  "Major mode for a malebolge mail plan document.
+Derived from `org-mode': read-only, visiting no file, following only
+the links the renderer made, and never running code or operators'
+parent-mode hooks.  The plan and its file are buffer-local in
+`malebolge-mail--plan' and `malebolge-mail--plan-file'."
+  (setq-local buffer-read-only t)
+  (setq-local buffer-file-name nil)
+  (setq-local truncate-lines nil)
+  (setq-local org-return-follows-link nil)
+  (setq-local org-link-elisp-confirm-function #'yes-or-no-p)
+  (setq-local org-confirm-babel-evaluate
+              (lambda (&rest _) (user-error "No code runs in a mail plan")))
+  (setq-local org-pretty-entities nil)
+  (setq-local org-hide-emphasis-markers nil)
+  (setq-local bidi-paragraph-direction 'left-to-right)
+  (setq-local malebolge-mail--plan nil)
+  (setq-local malebolge-mail--plan-file nil)
+  (add-hook 'org-open-at-point-functions #'malebolge-mail--open-at-point nil t))
+
+(define-key malebolge-mail-plan-mode-map (kbd "C-c C-o") #'malebolge-mail-follow)
+(define-key malebolge-mail-plan-mode-map "g" #'malebolge-mail-refresh)
+(define-key malebolge-mail-plan-mode-map "d" #'malebolge-mail-dismiss)
+(define-key malebolge-mail-plan-mode-map "q" #'quit-window)
+
+(defun malebolge-mail--line-at-point ()
+  "Return the `malebolge-mail-line' number of the heading around point."
+  (save-excursion
+    (when (ignore-errors (org-back-to-heading t))
+      (get-text-property (point) 'malebolge-mail-line))))
+
+(defun malebolge-mail--goto-heading (number)
+  "Move point to the heading whose `malebolge-mail-line' is NUMBER.
+With no such heading, move to the start of the buffer."
+  (goto-char (point-min))
+  (when number
+    (let ((position (point-min))
+          (found nil))
+      (while (and (not found) (< position (point-max)))
+        (if (equal (get-text-property position 'malebolge-mail-line) number)
+            (setq found position)
+          (setq position (next-single-property-change
+                          position 'malebolge-mail-line))))
+      (when found
+        (goto-char found)))))
+
+(defun malebolge-mail--show (file plan)
+  "Show PLAN, read from FILE, in its own buffer and return the buffer."
+  (let* ((id (alist-get 'id plan))
+         (buffer (get-buffer-create (format "*malebolge-mail-plan %s*" id))))
+    (with-current-buffer buffer
+      (let ((inhibit-read-only t)
+            (org-mode-hook nil)
+            (outline-mode-hook nil)
+            (text-mode-hook nil))
+        (erase-buffer)
+        (malebolge-mail-plan-mode)
+        (setq-local malebolge-mail--plan plan)
+        (setq-local malebolge-mail--plan-file (expand-file-name file))
+        (insert (malebolge-mail--render plan
+                                        (malebolge-mail--read-acts id)
+                                        malebolge-mail-server))
+        (goto-char (point-min))
+        (set-buffer-modified-p nil)))
+    buffer))
+
+(defun malebolge-mail--plan-label (plan)
+  "Return PLAN's completion label: created, conversation and counts.
+The raw `created_at' keeps its milliseconds, so two plans made in the
+same minute still get different labels."
+  (format "%s \u00b7 conversation %s \u00b7 %d lines \u00b7 %d msgs"
+          (malebolge-mail--untrusted (alist-get 'created_at plan) 255)
+          (malebolge-mail--untrusted (alist-get 'conversation plan) 255)
+          (length (alist-get 'lines plan))
+          (cl-loop for line in (alist-get 'lines plan)
+                   sum (length (alist-get 'messages line)))))
+
+(defun malebolge-mail--completion-table (alist)
+  "Return a completion table over ALIST that keeps its order."
+  (lambda (string predicate action)
+    (if (eq action 'metadata)
+        '(metadata (display-sort-function . identity)
+                   (cycle-sort-function . identity))
+      (complete-with-action action alist string predicate))))
+
+(defun malebolge-mail--choose-plan (plans)
+  "Prompt for one of PLANS, newest first, and return its entry."
+  (let* ((choices (mapcar (lambda (entry)
+                            (cons (malebolge-mail--plan-label (cdr entry)) entry))
+                          plans))
+         (answer (completing-read "Mail plan: "
+                                  (malebolge-mail--completion-table choices)
+                                  nil t)))
+    (cdr (assoc answer choices))))
+
+;;;###autoload
+(defun malebolge-mail-plan (&optional arg)
+  "Open the newest valid mail plan, or choose one with prefix ARG.
+The plans directory must be set in `malebolge-mail-plans-directory';
+an unset value is a `user-error' naming it."
+  (interactive "P")
+  (let* ((directory (malebolge-mail--plans-directory))
+         (plans (malebolge-mail--valid-plans directory)))
+    (unless plans
+      (user-error "No valid mail plans in %s" directory))
+    (let ((entry (if arg
+                     (malebolge-mail--choose-plan plans)
+                   (car plans))))
+      (pop-to-buffer (malebolge-mail--show (car entry) (cdr entry))))))
+
+(defun malebolge-mail-follow ()
+  "Follow the renderer-made link at point.
+Anything without the `malebolge-mail-link' property is refused:
+org never follows plan text.  Mouse clicks reach this through
+`org-open-at-mouse' and `org-open-at-point-functions'."
+  (interactive)
+  (let ((link (get-text-property (point) 'malebolge-mail-link)))
+    (unless link
+      (user-error "No malebolge mail link at point"))
+    (require 'ol-gnus)
+    (org-gnus-follow-link (car link) (cdr link))))
+
+(defun malebolge-mail-refresh ()
+  "Re-read the act log and re-render, keeping point on its line."
+  (interactive)
+  (let ((plan malebolge-mail--plan)
+        (number (malebolge-mail--line-at-point)))
+    (unless plan
+      (user-error "No malebolge mail plan in this buffer"))
+    (let ((inhibit-read-only t)
+          (id (alist-get 'id plan)))
+      (erase-buffer)
+      (insert (malebolge-mail--render plan
+                                      (malebolge-mail--read-acts id)
+                                      malebolge-mail-server))
+      (set-buffer-modified-p nil))
+    (malebolge-mail--goto-heading number)))
+
+(defun malebolge-mail-dismiss ()
+  "Dismiss this plan: after confirmation, move it to dismissed/.
+The record is appended to the act log and the buffer is killed.  The
+new name comes from `malebolge-mail--plan-file', never from plan text."
+  (interactive)
+  (let ((plan malebolge-mail--plan)
+        (file malebolge-mail--plan-file))
+    (unless (and plan file)
+      (user-error "No malebolge mail plan in this buffer"))
+    (let ((id (alist-get 'id plan)))
+      (when (y-or-n-p (format "Dismiss mail plan %s? " id))
+        (let* ((directory (file-name-directory file))
+               (dismissed (expand-file-name "dismissed" directory))
+               (target (expand-file-name (file-name-nondirectory file)
+                                         dismissed)))
+          (when (or (file-symlink-p dismissed)
+                    (and (file-exists-p dismissed)
+                         (not (file-directory-p dismissed))))
+            (user-error "Refusing to dismiss into %s" dismissed))
+          (make-directory dismissed t)
+          (rename-file file target)
+          (malebolge-mail--append-act
+           (malebolge-mail--act-record id nil nil "dismissed" nil nil "ok"
+                                       "malebolge" (malebolge-mail--now)))
+          (kill-buffer (current-buffer)))))))
+
+(provide 'malebolge-mail)
+
+;;; malebolge-mail.el ends here

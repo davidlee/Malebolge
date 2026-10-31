@@ -17,9 +17,9 @@ test:
 
 # Emacs ERT suite and byte-compile (needs emacs; kept out of `check`).
 ert:
-  emacs --batch -Q -L emacs -l ert -l test/malebolge-ert.el -f ert-run-tests-batch-and-exit
-  emacs --batch -Q -L emacs --eval '(setq byte-compile-error-on-warn t)' -f batch-byte-compile emacs/malebolge.el
-  rm -f emacs/malebolge.elc
+  emacs --batch -Q -L emacs -l ert -l test/malebolge-ert.el -l test/malebolge-mail-ert.el -f ert-run-tests-batch-and-exit
+  emacs --batch -Q -L emacs --eval '(setq byte-compile-error-on-warn t)' -f batch-byte-compile emacs/malebolge.el emacs/malebolge-mail.el
+  rm -f emacs/malebolge.elc emacs/malebolge-mail.elc
 
 # End-to-end Emacs -> malebolge-attach --emacs -> fake daemon smoke (needs emacs).
 smoke:
