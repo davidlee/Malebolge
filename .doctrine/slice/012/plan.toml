@@ -154,19 +154,20 @@ objective = "Open a plan line as an ephemeral nnselect summary, stage its action
 entrance_criteria = [
   { id = "EN-1", text = "PHASE-01 and PHASE-05 completed; any probe answer that changes `malebolge-mail--query`, the mark-capture advice or `malebolge-mail-move` step 2 is applied here." },
   { id = "EN-2", text = "Re-grep the installed Gnus for the cited sites: gnus-group-read-ephemeral-group and the nnselect specs gnus-group-read-ephemeral-search-group builds, nnselect-article-group/-number, nnselect-push-info, gnus-summary-article-move-hook, gnus-after-set-mark-hook; and ~/.config/emacs/lisp/test/dl-gnus-test.el's cl-letf stubbing pattern (pi runs see only the repo: use the staged copy, .doctrine/state/slice/012/stage/emacs-config/dl-gnus-test.el). The installed Gnus and its staged copy (.doctrine/state/slice/012/stage/gnus/) may differ in line numbers from the design's cites; the function names govern." },
+  { id = "EN-3", text = "PHASE-01's non-confirming answers (research/live-probe.md rows 1 and 4) apply: malebolge-mail--query emits the raw IMAP form `OR … HEADER Message-ID \"<id>\" …` (n−1 leading ORs; brackets added by the function), not `message-id:` terms, because the operator's gnus-search-use-parsed-queries is nil and nnselect reruns the query outside any binding; mark capture is `:after` advice on gnus-request-set-mark (args GROUP ACTION), not gnus-after-set-mark-hook, which Gnus 31.1 cannot run (gnus-int.el:580 passes the hook's value), and the advice must never signal." },
 ]
 exit_criteria = [
   { id = "EX-1", text = "malebolge-mail--query and the group spec are pure, from a line's Message-IDs and mailboxes." },
   { id = "EX-2", text = "malebolge-mail-open-line follows design sec-7 steps 1-7: requires gnus-alive-p; opens `malebolge-<plan id>-<line>`; limits to exact Message-IDs; stages only an article in one of the message's snapshot groups with no same-group duplicate; records malebolge-mail--staged; reports and logs not_found; reports ambiguous without logging. RET in the plan document runs it." },
   { id = "EX-3", text = "Staging sets design sec-7's table of marks per article via the staged table; move lines get the process mark; the summary line shows the staged action through gnus-user-format-function-M." },
   { id = "EX-4", text = "malebolge-mail-move (first binding `B M` in staged summaries) refuses outside a move/archive/delete staged group and when gnus-activate-group fails, moves with malebolge-mail--via bound, and logs every process-marked article not logged ok as failed." },
-  { id = "EX-5", text = "The move hook logs ok moves from staged groups (via malebolge or gnus); :around advice on nnselect-push-info binds malebolge-mail--pushing; the set-mark hook logs one record per UID per mapped add/del mark only inside that binding." },
+  { id = "EX-5", text = "The move hook logs ok moves from staged groups (via malebolge or gnus); :around advice on nnselect-push-info binds malebolge-mail--pushing; set-mark capture (EN-3: advice on gnus-request-set-mark) logs one record per UID per mapped add/del mark only inside that binding." },
   { id = "EX-6", text = "`just ert` green, byte-compile clean under `emacs -Q` (Gnus libraries `require`d where the code needs them at load, otherwise `declare-function` / `defvar`, per PHASE-05/EX-6)." },
 ]
 verification = [
   { id = "VT-1", expects = "query and group spec from a fixture line", test_file = "test/malebolge-mail-ert.el", keywords = ["malebolge-mail--query"], waived = false },
   { id = "VT-2", expects = "with Gnus stubbed: open-line stages by Message-ID and logs not_found; extra same-group and out-of-snapshot matches stage neither", test_file = "test/malebolge-mail-ert.el", keywords = ["malebolge-mail-open-line", "malebolge-mail--staged", "not_found"], waived = false },
-  { id = "VT-3", expects = "move hook logs ok with via gnus or malebolge; a stub-failed malebolge move logs failed; set-mark hook logs only inside malebolge-mail--pushing, ignoring set deltas", test_file = "test/malebolge-mail-ert.el", keywords = ["malebolge-mail-move", "malebolge-mail--pushing", "failed"], waived = false },
+  { id = "VT-3", expects = "move hook logs ok with via gnus or malebolge; a stub-failed malebolge move logs failed; set-mark capture (advice on gnus-request-set-mark, per EN-3) logs only inside malebolge-mail--pushing, ignoring set deltas", test_file = "test/malebolge-mail-ert.el", keywords = ["malebolge-mail-move", "malebolge-mail--pushing", "failed"], waived = false },
 ]
 specs        = []
 requirements = []
