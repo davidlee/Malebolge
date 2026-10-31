@@ -73,9 +73,23 @@ Preflight state (2026-10-31):
 - Runtime phase sheets were materialised before the 2026-10-31 plan revision:
   /phase-plan each phase from plan.toml, which is authoritative.
 
+Preflight completed by the seat 2026-10-31 (head 718a9e4):
+- Host gate green: `just check` (coverage 97.25% lines) and `just ert` (48/48,
+  byte-compile clean). The sub-orchestrators' shell runs them bare.
+- Write form: fmt-check, lint, typecheck, ert all exit 0. Known sandbox-only
+  failure: `test/room-behind.test.ts` › "runs only the fixed sync recipe and
+  returns partial output on failure" (passes on host; unrelated to SL-012).
+  pi workers run targeted tests; the host gate is authoritative.
+- Background tasks enabled; spawn depth unset (default). Auto permission mode.
+- No other writers at start; tree clean.
+
 Standing rulings:
 - PHASE-06 follows EN-3 (raw IMAP query; advice on gnus-request-set-mark).
 - Cross-repo edits (~/dev/satan, ~/flakes) and the ~/satan-corpus persona
   sentence are out of the unattended run.
 - The operator's preferences: YAGNI, simple mousetraps, no prompt-phrase
   tests (memories design-review-yagni, no-prompt-phrase-tests).
+
+## Autonomy log
+
+One line per envelope decision: phase · what · why · tier (decided / deferred / escalated).
