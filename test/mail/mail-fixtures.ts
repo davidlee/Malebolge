@@ -7,6 +7,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isRecord, type JsonRecord } from "../../src/json.ts";
 import { classificationCache } from "../../src/mail/classifications.ts";
+import type { PlanStore } from "../../src/mail/plan-store.ts";
+import type { Plan } from "../../src/mail/plans.ts";
 import type { MailDeps } from "../../src/mail/tools.ts";
 import { untrustedLine } from "../../src/untrusted-block.ts";
 import {
@@ -20,6 +22,7 @@ import {
   type MailboxesData,
   type Mailbox,
   type MailSource,
+  type MailSourceError,
   type ReadData,
   type Seen,
   type Summary,
@@ -585,13 +588,18 @@ export interface FakeReplies {
   readonly mailboxes?: MailboxesData | Error;
   readonly list?: ListData | Error;
   readonly read?: ReadData | Error;
+  /** When set, `read` answers by `query.id` (an id with no key fails), and `read` is ignored. */
+  readonly readById?: Readonly<Record<string, ReadData | Error>>;
   readonly readAfter?: ReadData[] | Error;
   readonly thread?: ThreadData | Error;
   readonly classify?: Readonly<Record<string, Classification | Unclassified>> | Error;
 }
 
+/** The port's verbs: `readById` is a way of answering `read`, not a verb. */
+type Verb = Exclude<keyof FakeReplies, "readById">;
+
 export interface RecordedCall {
-  readonly verb: keyof FakeReplies;
+  readonly verb: Verb;
   /** The query as the tool passed it, without its signal. */
   readonly query: object;
   readonly signal: AbortSignal | undefined;
@@ -613,8 +621,35 @@ export function fakeMailDeps(overrides: Partial<MailDeps> = {}): MailDeps {
     reported: new Map(),
     log: () => undefined,
     refusal: undefined,
+    plans: memoryPlanStore(),
+    shownWithheld: new Map(),
     ...overrides,
   };
+}
+
+/** A PlanStore that keeps every plan it is given; with `failure`, every write rejects with it and keeps nothing. */
+export function memoryPlanStore(
+  failure?: MailSourceError,
+): PlanStore & { readonly written: Plan[] } {
+  const written: Plan[] = [];
+  return {
+    written,
+    write: (plan): Promise<void> => {
+      if (failure !== undefined) {
+        return Promise.reject(failure);
+      }
+      written.push(plan);
+      return Promise.resolve();
+    },
+  };
+}
+
+/** The reply to a read of `id`: by id when `readById` is set, else the one `read`. */
+function readReplyOf(replies: FakeReplies, id: string): ReadData | Error | undefined {
+  if (replies.readById === undefined) {
+    return replies.read;
+  }
+  return replies.readById[id] ?? new Error(`unexpected read of ${id}`);
 }
 
 /**
@@ -624,7 +659,7 @@ export function fakeMailDeps(overrides: Partial<MailDeps> = {}): MailDeps {
 export function fakeMailSource(replies: FakeReplies = {}): FakeMailSource {
   const calls: RecordedCall[] = [];
   const answer = <T>(
-    verb: keyof FakeReplies,
+    verb: Verb,
     { signal, ...query }: { signal?: AbortSignal | undefined },
     reply: T | Error | undefined,
   ): Promise<T> => {
@@ -638,7 +673,7 @@ export function fakeMailSource(replies: FakeReplies = {}): FakeMailSource {
     calls,
     mailboxes: (signal) => answer("mailboxes", { signal }, replies.mailboxes),
     list: (query) => answer("list", query, replies.list),
-    read: (query) => answer("read", query, replies.read),
+    read: (query) => answer("read", query, readReplyOf(replies, query.id)),
     readAfter: (query) => answer("readAfter", query, replies.readAfter),
     thread: (query) => answer("thread", query, replies.thread),
     classify: (query): Promise<ClassifyOutcome[]> => {

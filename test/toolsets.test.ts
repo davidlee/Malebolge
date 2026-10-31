@@ -279,7 +279,7 @@ describe("toolset catalogue", () => {
     }
   });
 
-  it("VT-3: the mail toolset registers exactly the six mail tools, mail_report and mail_mailboxes included, none with egress", () => {
+  it("VT-3: the mail toolset registers exactly the seven mail tools, mail_propose last and mail_report and mail_mailboxes included, none with egress", () => {
     const mail = new Set(toolsetList("mail", "room"));
     const extensions = daemonExtensionsOf("room").filter(({ name }) => mail.has(name));
     const tools = extensions.flatMap(({ tools }) => tools ?? []).map(({ name }) => name);
@@ -290,6 +290,7 @@ describe("toolset catalogue", () => {
       "mail_list",
       "mail_mailboxes",
       "mail_report",
+      "mail_propose",
     ]);
   });
 

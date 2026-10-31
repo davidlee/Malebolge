@@ -346,7 +346,7 @@ export function messageIdUsable(text: string): boolean {
 }
 
 /** The read's one usable Message-ID, or undefined for zero, two or an unusable one. */
-function usableMessageIdOf(ids: readonly string[]): string | undefined {
+export function usableMessageIdOf(ids: readonly string[]): string | undefined {
   const [only, ...rest] = ids;
   if (only === undefined || rest.length > 0 || !messageIdUsable(only)) {
     return undefined;

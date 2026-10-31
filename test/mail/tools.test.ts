@@ -70,7 +70,8 @@ type ToolName =
   | "mail_thread"
   | "mail_list"
   | "mail_mailboxes"
-  | "mail_report";
+  | "mail_report"
+  | "mail_propose";
 
 interface Outcome {
   readonly text: string;
@@ -145,6 +146,7 @@ function readItemsOf(name: ToolName, replies: FakeReplies): (Summary | ReadData)
       return itemsOfList(replies);
     case "mail_mailboxes":
     case "mail_report":
+    case "mail_propose":
       return [];
   }
 }
@@ -990,17 +992,22 @@ describe("VT-3 shape, replay and descriptions", () => {
     "mail_list",
     "mail_mailboxes",
     "mail_report",
+    "mail_propose",
   ];
   const tools = mailTools(fakeMailDeps({ now: () => NOW }));
   const descriptionOf = (name: ToolName): string => toolNamed(tools, name).description;
 
   describe("the tool set", () => {
-    it("is the six tools, in order", () => {
+    it("is the seven tools, in order", () => {
       expect(tools.map(({ name }) => name)).toEqual(ALL);
     });
 
-    it.each(ALL)('%s is replay: "safe"', (name) => {
+    it.each(ALL.filter((name) => name !== "mail_propose"))('%s is replay: "safe"', (name) => {
       expect(toolNamed(tools, name).replay).toBe("safe");
+    });
+
+    it('mail_propose is replay: "unsafe"', () => {
+      expect(toolNamed(tools, "mail_propose").replay).toBe("unsafe");
     });
 
     it.each(ALL)("%s has a non-empty description (an empty one fails)", (name) => {
@@ -1022,6 +1029,7 @@ describe("VT-3 shape, replay and descriptions", () => {
       ["mail_list", ["limit", "offset", "mailbox", "unread", "from"], []],
       ["mail_mailboxes", [], []],
       ["mail_report", ["id", "kind"], ["id", "kind"]],
+      ["mail_propose", ["lines"], ["lines"]],
     ];
     it.each(PARAMS)("%s takes exactly its parameters, required: %j", (name, keys, required) => {
       const schema: unknown = toolNamed(tools, name).parameters;

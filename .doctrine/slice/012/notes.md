@@ -98,6 +98,11 @@ One line per envelope decision: phase · what · why · tier (decided / deferred
 - PHASE-02 · plan file bytes = JSON.stringify(plan, null, 2) + "\n" via `planJson`; golden excluded from biome · design sec-4 says "whole JSON + newline" only; golden must be the daemon's bytes · decided
 - PHASE-02 · snapshotOf takes withheld and returns undefined on an unusable Message-ID; targetOf returns PlanTarget | null | {miss} · signatures the design leaves open · decided
 - PHASE-03 · "under a SATAN root" tested as rel === "" or not (".." or "../…" or absolute), not the design's "does not start with `..`" · the literal rule calls `/r/..x` outside `/r` · decided (flag for audit)
+- PHASE-04 · mail_propose tests in new test/mail/propose.test.ts; plan.toml VT-1..3 test_file repointed there · tools.test.ts is 2100+ lines; set-wide shape (seven tools, replay) stays in tools.test.ts · decided
+- PHASE-04 · result/journal `withheld` = messages with non-null `withheld` on any line (not the none line's size) · design sec-2 does not define W · decided (flag for audit)
+- PHASE-04 · any MailSourceError on a withheld-line read drops the id into withheld_missing (not only not-found) · design says "no longer in the store"; the count is visible and agent reads still refuse on source failure · decided (flag for audit)
+- PHASE-04 · R5 source failure re-raised as MailSourceError(failure, "mail_propose: line N: <source message>"); all line targets resolved before any read · prefix keeps the tool name like planInputOf's refusals; flowchart order · decided
+- PHASE-04 · usableMessageIdOf exported from plans.ts (was private) · tool needs the rule before classification; no duplicate · decided
 
 ## Implementation passes
 
@@ -105,3 +110,5 @@ One line per envelope decision: phase · what · why · tier (decided / deferred
 - PHASE-02 · pi implement · src/mail/plans.ts · $0.05, 33 requests · correct; flagged the fixture slip instead of working around it; added a key-reordering copy in buildPlan (removed once the fixture was fixed) · negative controls: 7 mutations each caught; text-rules.json cross-checked against Python unicodedata (Unicode 15)
 - PHASE-03 · pi implement (tests, red) · plan-store + mailPlansOf tests · $0.02 · clean, flagged a muddled step in my spec
 - PHASE-03 · pi implement (code) · src/mail/plan-store.ts, src/config.ts · $0.01 · correct first pass; one doc comment said "the mail tools" for mail_propose (fixed) · negative controls: `..` prefix, rename-for-link, 0o644 each caught
+- PHASE-04 · Sonnet (capsule-worker) · propose.test.ts (50 tests), fixtures (memoryPlanStore, readById), tool-count tests · red for the right reason; sentinel-prefixed agent values make "repeats no agent value" checkable; pinned classify order (plan order)
+- PHASE-04 · pi implement · tools.ts, extension.ts, daemon-start.ts, plans.ts export · $0.07, 35 requests · green first pass, no test edits · negative controls: 7 mutations (screen record, withheld count, line prefix, none-line exemption, agent-id repeat, overflow, maxBytes 0) each caught

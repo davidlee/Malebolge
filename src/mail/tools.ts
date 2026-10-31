@@ -1,11 +1,14 @@
-// The six mail tools (design § One tool call): bounds clamped, inputs refused
+// The seven mail tools (design § One tool call): bounds clamped, inputs refused
 // before any port call, the cursor computed from the validated envelopes, each
 // item's classification and withholding resolved once, and one text result each.
 // mail_report is the sixth (design § mail_report): a closed-vocabulary input, one
 // journal line through the injected log, and the reported set, with no port call.
-// No I/O here: all six members of MailDeps (the MailSource, "now", the
-// classification cache, the reports, the log and the refusal) are injected, so the
-// tools stay pure and the four item tools screen their page the same way.
+// mail_propose is the seventh (design § 2): one call writes one plan, and the
+// withheld mail the item tools showed is added to it.
+// No I/O here: all eight members of MailDeps (the MailSource, "now", the
+// classification cache, the reports, the shown-withheld records, the log, the
+// refusal and the plan store) are injected, so the tools stay pure and the four
+// item tools screen their page the same way.
 
 import type { Context } from "@earendil-works/chord/context";
 import { Type, type TSchema } from "@earendil-works/pi-ai";
@@ -37,12 +40,29 @@ import {
   projectWithheld,
 } from "./project.ts";
 import { idOf, MailInputError } from "./input.ts";
+import type { PlanStore } from "./plan-store.ts";
+import {
+  buildPlan,
+  type Plan,
+  type PlanAction,
+  type PlanDraftLine,
+  type PlanInputLine,
+  type PlanMessage,
+  type PlanTarget,
+  PLAN_ACTIONS,
+  planInputOf,
+  SHOWN_WITHHELD_MAX,
+  snapshotOf,
+  targetOf,
+  usableMessageIdOf,
+} from "./plans.ts";
 import { renderMailboxes, renderPage } from "./render.ts";
 import {
   type Classification,
   type ClassifyOutcome,
   isCanonicalCursor,
   isUtcDate,
+  type Mailbox,
   type MailFilters,
   type MailSource,
   MailSourceError,
@@ -207,13 +227,46 @@ export function pagePosition(
 
 // ---------------------------------------------------------------- the tools
 
+/** Withheld ids one conversation's mail results showed, in first-shown order (DEC-117). */
+export interface ShownWithheld {
+  /** At most SHOWN_WITHHELD_MAX ids, in first-shown order. */
+  readonly ids: Set<string>;
+  /** Withheld ids shown after the set was full. */
+  overflow: number;
+}
+
+/** Records one withheld id shown in `conversation` (DEC-117). */
+export function noteWithheld(
+  map: Map<string, ShownWithheld>,
+  conversation: string,
+  id: string,
+): void {
+  let entry = map.get(conversation);
+  if (entry === undefined) {
+    entry = { ids: new Set(), overflow: 0 };
+    map.set(conversation, entry);
+  }
+  if (entry.ids.has(id)) {
+    return;
+  }
+  if (entry.ids.size < SHOWN_WITHHELD_MAX) {
+    entry.ids.add(id);
+  } else {
+    entry.overflow += 1;
+  }
+}
+
 export interface MailDeps {
   readonly source: MailSource;
   readonly now: () => number;
   readonly cache: ClassificationCache;
   readonly reported: Map<string, ReportKind>;
+  /** Withheld ids each conversation's mail results showed (DEC-117). */
+  readonly shownWithheld: Map<string, ShownWithheld>;
   readonly log: (line: string) => void;
   readonly refusal: string | undefined;
+  /** Where mail_propose writes its plan; undefined refuses the call (DEC-110). */
+  readonly plans: PlanStore | undefined;
 }
 
 /** Every mail error result's prefix: the words in it are malebolge's own (design § Framing item 3). */
@@ -285,6 +338,8 @@ interface MailToolSpec {
   readonly name: string;
   readonly description: string;
   readonly parameters: TSchema;
+  /** Whether an interrupted call reruns after a restart: reading is safe, a plan write is not. */
+  readonly replay: "safe" | "unsafe";
   readonly text: (args: JsonRecord, context: Context, api: ToolExecutionApi) => Promise<string>;
 }
 
@@ -328,8 +383,7 @@ function mailTool(deps: MailDeps, spec: MailToolSpec): ToolRegistration {
     name: spec.name,
     description: `${spec.description} ${MAIL_DESCRIPTION_SUFFIX}`,
     parameters: spec.parameters,
-    // Reading mail changes nothing: an interrupted call reruns after a restart.
-    replay: "safe",
+    replay: spec.replay,
     execute: async (raw, api, context) => {
       if (deps.refusal !== undefined) {
         return errorResult(deps.refusal);
@@ -360,10 +414,12 @@ interface ScreenedItem<T> {
 /**
  * Each item's classification and withholding, in item order: one read of the
  * cache, then at most one classify call for the ids it does not answer (design
- * § One tool call). An id the classify reply omits is `failed`.
+ * § One tool call). An id the classify reply omits is `failed`. Every withheld
+ * id is recorded as shown in `conversation` (DEC-117).
  */
 async function screened<T extends { id: string }>(
   deps: MailDeps,
+  conversation: string,
   items: readonly T[],
   signal: AbortSignal | undefined,
 ): Promise<ScreenedItem<T>[]> {
@@ -378,7 +434,11 @@ async function screened<T extends { id: string }>(
       id: item.id,
       unclassified: "failed",
     };
-    return { item, outcome, withheld: withholding(outcome, deps.reported.get(item.id)) };
+    const reason = withholding(outcome, deps.reported.get(item.id));
+    if (reason !== undefined) {
+      noteWithheld(deps.shownWithheld, conversation, item.id);
+    }
+    return { item, outcome, withheld: reason };
   });
 }
 
@@ -437,7 +497,12 @@ async function readAfter(
   }
 }
 
-async function newText(deps: MailDeps, args: JsonRecord, context: Context): Promise<string> {
+async function newText(
+  deps: MailDeps,
+  args: JsonRecord,
+  context: Context,
+  api: ToolExecutionApi,
+): Promise<string> {
   const after = afterOf(args["after"]);
   const since = sinceOf(args["since"], after);
   const { limit, maxBytes, clamps } = newBounds(args);
@@ -456,7 +521,7 @@ async function newText(deps: MailDeps, args: JsonRecord, context: Context): Prom
   // changes `next` or `caught_up` (design § One tool call).
   const position = pagePosition(page, after, limit, deps.now());
   const heldBack = position.heldBack.filter((held) => held).length;
-  const screen = await screened(deps, page, context.abortSignal);
+  const screen = await screened(deps, String(api.conversationId), page, context.abortSignal);
   return renderPage(
     {
       tool: "mail_new",
@@ -477,12 +542,17 @@ async function newText(deps: MailDeps, args: JsonRecord, context: Context): Prom
   );
 }
 
-async function readText(deps: MailDeps, args: JsonRecord, context: Context): Promise<string> {
+async function readText(
+  deps: MailDeps,
+  args: JsonRecord,
+  context: Context,
+  api: ToolExecutionApi,
+): Promise<string> {
   const clamps: Clamp<MailBound>[] = [];
   const id = idOf("mail_read", "id", args["id"]);
   const maxBytes = bounded(args["max_bytes"], READ_MAX_BYTES, "max_bytes", clamps);
   const read = await deps.source.read({ id, maxBytes, signal: context.abortSignal });
-  const screen = await screened(deps, [read], context.abortSignal);
+  const screen = await screened(deps, String(api.conversationId), [read], context.abortSignal);
   return renderPage(
     { tool: "mail_read", ...screenedFacts(screen), clamps },
     screen.map((entry) =>
@@ -494,7 +564,12 @@ async function readText(deps: MailDeps, args: JsonRecord, context: Context): Pro
   );
 }
 
-async function threadText(deps: MailDeps, args: JsonRecord, context: Context): Promise<string> {
+async function threadText(
+  deps: MailDeps,
+  args: JsonRecord,
+  context: Context,
+  api: ToolExecutionApi,
+): Promise<string> {
   const clamps: Clamp<MailBound>[] = [];
   const id = idOf("mail_thread", "id", args["id"]);
   const limit = bounded(args["limit"], THREAD_LIMIT, "limit", clamps);
@@ -504,6 +579,7 @@ async function threadText(deps: MailDeps, args: JsonRecord, context: Context): P
   // as it always has (design § One tool call). An in-store entry is a summary.
   const screen = await screened(
     deps,
+    String(api.conversationId),
     thread.items.filter((entry): entry is InStoreEntry => entry.in_store),
     context.abortSignal,
   );
@@ -525,7 +601,12 @@ async function threadText(deps: MailDeps, args: JsonRecord, context: Context): P
   );
 }
 
-async function listText(deps: MailDeps, args: JsonRecord, context: Context): Promise<string> {
+async function listText(
+  deps: MailDeps,
+  args: JsonRecord,
+  context: Context,
+  api: ToolExecutionApi,
+): Promise<string> {
   const clamps: Clamp<MailBound>[] = [];
   const limit = bounded(args["limit"], LIST_LIMIT, "limit", clamps);
   const offset = bounded(args["offset"], LIST_OFFSET, "offset", clamps);
@@ -535,7 +616,7 @@ async function listText(deps: MailDeps, args: JsonRecord, context: Context): Pro
     filters: filtersOf("mail_list", args),
     signal: context.abortSignal,
   });
-  const screen = await screened(deps, page.items, context.abortSignal);
+  const screen = await screened(deps, String(api.conversationId), page.items, context.abortSignal);
   return renderPage(
     { tool: "mail_list", ...screenedFacts(screen), clamps },
     screen.map((entry) => itemOf(entry, projectListItem)),
@@ -551,24 +632,294 @@ async function mailboxesText(deps: MailDeps, context: Context): Promise<string> 
 /**
  * mail_report: the inputs, then the full set's refusal, then one journal line,
  * then the set (design § mail_report). It never classifies and never calls the
- * port: a report is the agent's own word about a message it was shown.
+ * port: a report is the agent's own word about a message it was shown. The
+ * reported id is recorded as shown, like a withheld item (DEC-117).
  */
 function reportText(deps: MailDeps, args: JsonRecord, api: ToolExecutionApi): string {
   const id = idOf("mail_report", "id", args["id"]);
   const kind = kindOf("mail_report", args["kind"]);
+  const conversation = String(api.conversationId);
   if (!deps.reported.has(id) && deps.reported.size >= REPORTED_MAX) {
     throw new MailInputError("mail_report refused: the reported set is full; a restart clears it");
   }
   deps.log(
     reportLine({
-      conversationId: String(api.conversationId),
+      conversationId: conversation,
       id,
       kind,
       jev: jevOf(deps, id),
     }),
   );
   deps.reported.set(id, kind);
+  noteWithheld(deps.shownWithheld, conversation, id);
   return "reported";
+}
+
+// ------------------------------------------------------------ mail_propose
+
+const PROPOSE_PARAMETERS = Type.Object({
+  lines: Type.Array(
+    Type.Object({
+      ids: Type.Array(Id("A message id")),
+      action: Type.String({ enum: [...PLAN_ACTIONS] }),
+      mailbox: Type.Optional(Id("For move only: a mailbox id from mail_mailboxes")),
+      rationale: Type.String({ description: "One line of plain text: why this batch" }),
+    }),
+  ),
+});
+
+const PROPOSE_DESCRIPTION =
+  "Propose changes to mail as one plan the operator reviews and applies in their mail client: each line names messages and one action, grouped as the operator could decide on them together. Nothing is changed by this call, and mail malebolge withheld from you is added to the plan itself.";
+
+/** One message the plan will hold: the store's read and its one usable Message-ID. */
+interface PlanRead {
+  readonly read: ReadData;
+  readonly messageId: string;
+}
+
+/** One agent line's reads, before classification decides each message's withholding. */
+interface PlanReadLine {
+  readonly action: PlanAction;
+  readonly target: PlanTarget | null;
+  readonly rationale: string;
+  readonly messages: readonly PlanRead[];
+}
+
+/** One line's resolved target, or the refusal a miss is (step 3). */
+function planTargetOf(
+  line: PlanInputLine,
+  mailboxes: readonly Mailbox[],
+  number: number,
+): PlanTarget | null {
+  const target = targetOf(line.action, line.mailbox, mailboxes);
+  if (target !== null && "miss" in target) {
+    throw new MailInputError(`mail_propose: line ${String(number)}: ${target.miss}`);
+  }
+  return target;
+}
+
+/** The read's one usable Message-ID, or the line's refusal (step 4). */
+function usableIdAt(number: number, read: ReadData): string {
+  const messageId = usableMessageIdOf(read.message_id);
+  if (messageId === undefined) {
+    throw new MailInputError(
+      `mail_propose: line ${String(number)}: a message has no usable Message-ID`,
+    );
+  }
+  return messageId;
+}
+
+/** One agent id's read, its source failure prefixed with the line (step 4). */
+async function readAgentMessage(
+  deps: MailDeps,
+  id: string,
+  number: number,
+  signal: AbortSignal | undefined,
+): Promise<PlanRead> {
+  try {
+    const read = await deps.source.read({ id, maxBytes: 0, signal });
+    return { read, messageId: usableIdAt(number, read) };
+  } catch (error) {
+    if (error instanceof MailSourceError) {
+      throw new MailSourceError(
+        error.failure,
+        `mail_propose: line ${String(number)}: ${error.message}`,
+      );
+    }
+    throw error;
+  }
+}
+
+/** Every agent line resolved and read, in line order then id order (steps 3-4). */
+async function agentReadLines(
+  deps: MailDeps,
+  lines: readonly PlanInputLine[],
+  mailboxes: readonly Mailbox[],
+  signal: AbortSignal | undefined,
+): Promise<PlanReadLine[]> {
+  const targets = lines.map((line, index) => planTargetOf(line, mailboxes, index + 1));
+  const drafts: PlanReadLine[] = [];
+  for (const [index, line] of lines.entries()) {
+    const number = index + 1;
+    const messages: PlanRead[] = [];
+    for (const id of line.ids) {
+      messages.push(await readAgentMessage(deps, id, number, signal));
+    }
+    drafts.push({
+      action: line.action,
+      target: targets[index] ?? null,
+      rationale: line.rationale,
+      messages,
+    });
+  }
+  return drafts;
+}
+
+/** One withheld id's read, or undefined when it no longer resolves (step 5). */
+async function readWithheldMessage(
+  deps: MailDeps,
+  id: string,
+  signal: AbortSignal | undefined,
+): Promise<PlanRead | undefined> {
+  try {
+    const read = await deps.source.read({ id, maxBytes: 0, signal });
+    const messageId = usableMessageIdOf(read.message_id);
+    return messageId === undefined ? undefined : { read, messageId };
+  } catch (error) {
+    if (error instanceof MailSourceError) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+/** The conversation's withheld ids no agent line names, and the counts (step 5). */
+async function withheldReadsOf(
+  deps: MailDeps,
+  conversation: string,
+  named: ReadonlySet<string>,
+  signal: AbortSignal | undefined,
+): Promise<{ readonly reads: PlanRead[]; readonly missing: number; readonly overflow: number }> {
+  const entry = deps.shownWithheld.get(conversation);
+  if (entry === undefined) {
+    return { reads: [], missing: 0, overflow: 0 };
+  }
+  const reads: PlanRead[] = [];
+  let missing = 0;
+  for (const id of entry.ids) {
+    if (named.has(id)) {
+      continue;
+    }
+    const one = await readWithheldMessage(deps, id, signal);
+    if (one === undefined) {
+      missing += 1;
+    } else {
+      reads.push(one);
+    }
+  }
+  return { reads, missing, overflow: entry.overflow };
+}
+
+/** Throws when a Message-ID repeats and either message is on an agent line (step 6). */
+function assertSharedMessageIds(
+  lines: readonly PlanReadLine[],
+  withheld: readonly PlanRead[],
+  noneLine: number,
+): void {
+  const seen = new Map<string, { readonly line: number; readonly id: string }>();
+  const ordered = [
+    ...lines.flatMap((line, index) =>
+      line.messages.map((message) => ({ line: index + 1, message })),
+    ),
+    ...withheld.map((message) => ({ line: noneLine, message })),
+  ];
+  for (const { line, message } of ordered) {
+    const first = seen.get(message.messageId);
+    if (first === undefined) {
+      seen.set(message.messageId, { line, id: message.read.id });
+      continue;
+    }
+    if (first.id === message.read.id || (first.line === noneLine && line === noneLine)) {
+      continue;
+    }
+    throw new MailInputError(
+      `mail_propose: line ${String(line)}: a message shares its Message-ID with one on line ${String(first.line)}`,
+    );
+  }
+}
+
+/** One read as the plan records it, with its withholding from the cache (steps 8-9). */
+function planMessageOf(
+  read: ReadData,
+  mailboxes: readonly Mailbox[],
+  outcomes: ReadonlyMap<string, ClassifyOutcome>,
+  reported: ReadonlyMap<string, ReportKind>,
+): PlanMessage {
+  const outcome: ClassifyOutcome = outcomes.get(read.id) ?? {
+    id: read.id,
+    unclassified: "failed",
+  };
+  const message = snapshotOf(read, mailboxes, withholding(outcome, reported.get(read.id)));
+  if (message === undefined) {
+    throw new Error("mail_propose: a kept message lost its Message-ID");
+  }
+  return message;
+}
+
+/** A plan's result counts (step 12): its lines, every message, and the withheld among them. */
+function countsOf(plan: Plan): {
+  readonly lines: number;
+  readonly messages: number;
+  readonly withheld: number;
+} {
+  const messages = plan.lines.flatMap((line) => line.messages);
+  return {
+    lines: plan.lines.length,
+    messages: messages.length,
+    withheld: messages.filter((message) => message.withheld !== null).length,
+  };
+}
+
+/**
+ * mail_propose: the plans directory, the input, one mailbox listing, every
+ * message read, the withheld line, the shared Message-ID check, then one
+ * classify, one plan and its journal line (design § 2). Nothing is written
+ * before every check has passed.
+ */
+async function proposeText(
+  deps: MailDeps,
+  args: JsonRecord,
+  context: Context,
+  api: ToolExecutionApi,
+): Promise<string> {
+  const plans = deps.plans;
+  if (plans === undefined) {
+    throw new MailInputError("mail_propose refused: MALEBOLGE_MAIL_PLANS is not set");
+  }
+  const conversation = String(api.conversationId);
+  const lines = planInputOf(args);
+  const signal = context.abortSignal;
+  const mailboxes = (await deps.source.mailboxes(signal)).items;
+  const agentLines = await agentReadLines(deps, lines, mailboxes, signal);
+  const named = new Set(lines.flatMap((line) => line.ids));
+  const {
+    reads: withheld,
+    missing,
+    overflow,
+  } = await withheldReadsOf(deps, conversation, named, signal);
+  assertSharedMessageIds(agentLines, withheld, lines.length + 1);
+  const reads = [...agentLines.flatMap((line) => line.messages), ...withheld];
+  if (reads.length === 0) {
+    throw new MailInputError("mail_propose: nothing to propose");
+  }
+  const outcomes = await classificationsOf(
+    deps.source,
+    deps.cache,
+    reads.map((message) => message.read.id),
+    signal,
+  );
+  const snapshot = (message: PlanRead): PlanMessage =>
+    planMessageOf(message.read, mailboxes, outcomes, deps.reported);
+  const draftLines: PlanDraftLine[] = agentLines.map((line) => ({
+    action: line.action,
+    target: line.target,
+    rationale: line.rationale,
+    messages: line.messages.map(snapshot),
+  }));
+  const plan = buildPlan({
+    conversation,
+    now: new Date(deps.now()),
+    lines: draftLines,
+    withheld: withheld.map(snapshot),
+    withheldMissing: missing,
+    withheldOverflow: overflow,
+  });
+  await plans.write(plan);
+  const counts = countsOf(plan);
+  deps.log(
+    `mail_propose conversation=${conversation} plan=${plan.id} lines=${String(counts.lines)} messages=${String(counts.messages)} withheld=${String(counts.withheld)}`,
+  );
+  return `plan ${plan.id}: ${String(counts.lines)} lines, ${String(counts.messages)} messages, ${String(counts.withheld)} withheld`;
 }
 
 /** The mail tools, in the order the design's table gives them. */
@@ -578,37 +929,50 @@ export function mailTools(deps: MailDeps): ToolRegistration[] {
       name: "mail_new",
       description: NEW_DESCRIPTION,
       parameters: NEW_PARAMETERS,
-      text: async (args, context) => newText(deps, args, context),
+      replay: "safe",
+      text: (args, context, api) => newText(deps, args, context, api),
     }),
     mailTool(deps, {
       name: "mail_read",
       description: READ_DESCRIPTION,
       parameters: READ_PARAMETERS,
-      text: async (args, context) => readText(deps, args, context),
+      replay: "safe",
+      text: (args, context, api) => readText(deps, args, context, api),
     }),
     mailTool(deps, {
       name: "mail_thread",
       description: THREAD_DESCRIPTION,
       parameters: THREAD_PARAMETERS,
-      text: async (args, context) => threadText(deps, args, context),
+      replay: "safe",
+      text: (args, context, api) => threadText(deps, args, context, api),
     }),
     mailTool(deps, {
       name: "mail_list",
       description: LIST_DESCRIPTION,
       parameters: LIST_PARAMETERS,
-      text: async (args, context) => listText(deps, args, context),
+      replay: "safe",
+      text: (args, context, api) => listText(deps, args, context, api),
     }),
     mailTool(deps, {
       name: "mail_mailboxes",
       description: MAILBOXES_DESCRIPTION,
       parameters: Type.Object({}),
+      replay: "safe",
       text: async (_args, context) => mailboxesText(deps, context),
     }),
     mailTool(deps, {
       name: "mail_report",
       description: REPORT_DESCRIPTION,
       parameters: REPORT_PARAMETERS,
+      replay: "safe",
       text: (args, _context, api) => Promise.resolve(reportText(deps, args, api)),
+    }),
+    mailTool(deps, {
+      name: "mail_propose",
+      description: PROPOSE_DESCRIPTION,
+      parameters: PROPOSE_PARAMETERS,
+      replay: "unsafe",
+      text: (args, context, api) => proposeText(deps, args, context, api),
     }),
   ];
 }

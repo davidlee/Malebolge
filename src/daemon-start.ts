@@ -22,6 +22,7 @@ import { daemonExtensions } from "./daemon-extensions.ts";
 import { acquireInstanceLock } from "./instance-lock.ts";
 import { classificationCache } from "./mail/classifications.ts";
 import { interfaceNamesOf, mailExtension, mailRefusal } from "./mail/extension.ts";
+import { planStore } from "./mail/plan-store.ts";
 import { screwtapeSource } from "./mail/screwtape.ts";
 import {
   loadGatewayModels,
@@ -184,6 +185,7 @@ const networkInterfaces = (): readonly string[] | undefined => {
  */
 const mailPart = (
   screwtape: ScrewtapePaths | undefined,
+  plansDir: string | undefined,
   now: () => number,
   log: Log,
 ): Extension | undefined =>
@@ -197,6 +199,8 @@ const mailPart = (
         now,
         cache: classificationCache(),
         reported: new Map(),
+        plans: plansDir === undefined ? undefined : planStore(plansDir),
+        shownWithheld: new Map(),
         log,
         refusal: mailRefusal({
           interfaces: networkInterfaces(),
@@ -227,7 +231,7 @@ const daemonRegistry = (
   now: () => number,
   log: Log,
 ): Registry => {
-  const mail = mailPart(config.screwtape, now, log);
+  const mail = mailPart(config.screwtape, config.mailPlans, now, log);
   return registryOf(
     daemonExtensions({
       personaFiles: (toolset) => personaFiles(config.corpusRoot, toolset, config.execution.profile),
