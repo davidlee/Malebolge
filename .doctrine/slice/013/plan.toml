@@ -100,6 +100,7 @@ exit_criteria = [
   { id = "EX-1", text = "A negotiated conversation view projects bounded queue snapshots and correlated admission/settlement frames with one connection revision sequence, correct unavailable behavior and cleanup." },
   { id = "EX-2", text = "The daemon reports withdrawal using actual status and supports reconnect reconciliation; the wire contract exposes unknown outcomes and target identity. Emacs copy retention and cross-target replay prevention are completed in PHASE-06." },
   { id = "EX-3", text = "Malformed, oversized, stale and unnegotiated frames cannot create false queue or delivery state; resource bounds are enforced and surfaced." },
+  { id = "EX-4", text = "Status and watch failures are distinguished from empty queues and non-admission; test races between queue removal, status reads, acknowledgement and reconnect." },
 ]
 verification = [
   { id = "VT-1", expects = "Real-harness daemon tests exercise queue and observation races, status reconciliation, bounds, watch failure and reconnect.", test_file = "test/daemon.test.ts", keywords = ["settlement", "queue", "requestId"], waived = false },
@@ -139,6 +140,7 @@ exit_criteria = [
   { id = "EX-1", text = "CLI help short-circuits before socket or profile resolution and accurately describes examples, parser combinations, host versus room paths, input defaults and limits." },
   { id = "EX-2", text = "README and Emacs help match implemented keys, topic actions, cwd and queue semantics; ISS-008 is not presented as closed." },
   { id = "EX-3", text = "Run the project gate and a running-daemon Emacs workflow, or record the precise unavailable integration evidence and remaining follow-up; no runtime claim rests only on mocks." },
+  { id = "EX-4", text = "Confirm the running daemon and attach executable actually contain the intended build before claiming a live workflow passed, and record how that build was activated." },
 ]
 verification = [
   { id = "VT-1", expects = "Invocation tests verify help with invalid or absent environment and accepted/rejected option combinations.", test_file = "test/attach-invocation.test.ts", keywords = ["--help", "--emacs-v1"], waived = false },
