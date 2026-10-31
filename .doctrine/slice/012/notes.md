@@ -97,8 +97,11 @@ One line per envelope decision: phase · what · why · tier (decided / deferred
 - PHASE-02 · foreignLine whitespace = category Zs (single run rule over Cc/Cf/Zl/Zp/Zs; no re-trim after `…`) · design sec-5 leaves "whitespace" undefined; the TS and elisp twins need one definition · decided (flag for audit)
 - PHASE-02 · plan file bytes = JSON.stringify(plan, null, 2) + "\n" via `planJson`; golden excluded from biome · design sec-4 says "whole JSON + newline" only; golden must be the daemon's bytes · decided
 - PHASE-02 · snapshotOf takes withheld and returns undefined on an unusable Message-ID; targetOf returns PlanTarget | null | {miss} · signatures the design leaves open · decided
+- PHASE-03 · "under a SATAN root" tested as rel === "" or not (".." or "../…" or absolute), not the design's "does not start with `..`" · the literal rule calls `/r/..x` outside `/r` · decided (flag for audit)
 
 ## Implementation passes
 
 - PHASE-02 · Sonnet (capsule-worker) · contract tests, text-rules.json (47+27 cases), golden basic.json · red as asked; one fixture slip (readWith used readOf's unlisted mailbox `mbx1`) and planMessageOf built keys out of sec-3 order — both fixed by the orchestrator
 - PHASE-02 · pi implement · src/mail/plans.ts · $0.05, 33 requests · correct; flagged the fixture slip instead of working around it; added a key-reordering copy in buildPlan (removed once the fixture was fixed) · negative controls: 7 mutations each caught; text-rules.json cross-checked against Python unicodedata (Unicode 15)
+- PHASE-03 · pi implement (tests, red) · plan-store + mailPlansOf tests · $0.02 · clean, flagged a muddled step in my spec
+- PHASE-03 · pi implement (code) · src/mail/plan-store.ts, src/config.ts · $0.01 · correct first pass; one doc comment said "the mail tools" for mail_propose (fixed) · negative controls: `..` prefix, rename-for-link, 0o644 each caught

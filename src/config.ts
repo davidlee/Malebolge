@@ -4,7 +4,7 @@
 // picks the execution profile; the store and socket are the profile's
 // (design §4.2, DEC-077, DEC-078).
 
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { bridgeSocketPath } from "../pi-bridge/wire.ts";
 import {
   onlyKeys,
@@ -82,6 +82,11 @@ export interface Config {
    * absent leaves the bookmark tools refusing (DEC-055).
    */
   bookmarkBackups?: string;
+  /**
+   * MALEBOLGE_MAIL_PLANS: the mail plans directory (DEC-110), absolute and outside
+   * SATAN's read roots; absent leaves mail_propose refusing (DEC-055).
+   */
+  mailPlans?: string;
   /** Where the agent's tools run; daemon-env.ts turns it into their environment and cwd. */
   execution: Execution;
 }
@@ -140,6 +145,35 @@ export function bookmarkBackupsOf(env: Env, profile: Profile): string | undefine
     return undefined;
   }
   return optionalAbsolutePathEnv(env, "MALEBOLGE_BOOKMARK_BACKUPS");
+}
+
+/** Whether `value` is `root` itself, or lexically under it: `/r2` is not under `/r`. */
+function atOrUnder(root: string, value: string): boolean {
+  const rel = relative(root, value);
+  return rel === "" || (rel !== ".." && !rel.startsWith("../") && !isAbsolute(rel));
+}
+
+/**
+ * The mail plans directory (DEC-110), read only by profiles that allow `mail`.
+ * Unset or empty leaves mail_propose installed and refusing (DEC-055); relative, or
+ * equal to or under a SATAN read root, refuses startup.
+ */
+export function mailPlansOf(
+  env: Env,
+  profile: Profile,
+  satanRoots: readonly string[],
+): string | undefined {
+  if (!PROFILE_TOOLSETS[profile].allowed.includes("mail")) {
+    return undefined;
+  }
+  const value = optionalAbsolutePathEnv(env, "MALEBOLGE_MAIL_PLANS");
+  if (value === undefined) {
+    return undefined;
+  }
+  if (satanRoots.some((root) => atOrUnder(root, value))) {
+    throw new Error("MALEBOLGE_MAIL_PLANS must be outside SATAN's read roots");
+  }
+  return value;
 }
 
 function profileOf(value: string | undefined): Profile {
@@ -329,12 +363,13 @@ export function resolveConfig(env: Env, cwd: string, readFile: (path: string) =>
   const home = requireEnv(env, "HOME");
   const execution = executionOf(env, cwd, readFile);
   const { profile } = execution;
+  const corpusRoot = env["SATAN_CORPUS_ROOT"] ?? join(home, "satan-corpus");
   const stateRoot = join(env["XDG_STATE_HOME"] ?? join(home, ".local", "state"), "satan");
   const runtime = join(requireEnv(env, "XDG_RUNTIME_DIR"), "satan");
   const profileState = join(stateRoot, "durable", profile);
   return setDefined<Config>(
     {
-      corpusRoot: env["SATAN_CORPUS_ROOT"] ?? join(home, "satan-corpus"),
+      corpusRoot,
       storagePath: join(profileState, "session.sqlite"),
       lockPath: join(profileState, "daemon.lock"),
       mcpSocket: env["SATAN_MCP_SOCKET"] ?? join(runtime, "mcp", "mcp.sock"),
@@ -354,6 +389,7 @@ export function resolveConfig(env: Env, cwd: string, readFile: (path: string) =>
     {
       screwtape: screwtapeOf(env, profile, home),
       bookmarkBackups: bookmarkBackupsOf(env, profile),
+      mailPlans: mailPlansOf(env, profile, [corpusRoot, stateRoot, join(home, "notes")]),
       bridgeSocket: bridgeSocketOf(env, profile),
     },
   );

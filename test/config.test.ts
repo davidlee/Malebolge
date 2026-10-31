@@ -3,6 +3,7 @@ import {
   attachSocket,
   bookmarkBackupsOf,
   daemonSocket,
+  mailPlansOf,
   type Profile,
   resolveConfig,
   screwtapeOf,
@@ -365,6 +366,74 @@ describe("bookmark backups (VT-1)", () => {
       expect(refusalMessage({ ...env, [KEY]: value })).toBe(expected);
       expect(() => bookmarkBackupsOf({ ...env, [KEY]: value }, profile)).toThrow(expected);
     }
+  });
+});
+
+// SL-012 PHASE-03 VT-2: the plans directory (DEC-110), read on exactly the profiles
+// that allow mail. Unset leaves mail_propose installed and refusing (DEC-055); a
+// relative path, or one at or under a SATAN read root, refuses startup.
+describe("mailPlansOf (VT-2)", () => {
+  const KEY = "MALEBOLGE_MAIL_PLANS";
+  // The room's three SATAN read roots by default: corpus, state and notes.
+  const ROOTS = ["/h/satan-corpus", "/h/.local/state/satan", "/h/notes"] as const;
+  const PLANS = "/var/lib/malebolge/mail-plans";
+  const RELATIVE = ["plans", "./p", "../p", "~/p"];
+  const OUTSIDE_ROOT = `${KEY} must be outside SATAN's read roots`;
+  const withPlans = (value: string | undefined): Env => ({ ...room, [KEY]: value });
+
+  it("VT-2 mailPlansOf returns an absolute MALEBOLGE_MAIL_PLANS outside the roots", () => {
+    expect(mailPlansOf(withPlans(PLANS), "room", ROOTS)).toBe(PLANS);
+    expect(resolve(withPlans(PLANS)).mailPlans).toBe(PLANS);
+  });
+
+  it("VT-2 unset and empty leave MALEBOLGE_MAIL_PLANS out of the Config", () => {
+    for (const value of [undefined, ""]) {
+      expect(mailPlansOf(withPlans(value), "room", ROOTS)).toBeUndefined();
+      expect(resolve(withPlans(value))).not.toHaveProperty("mailPlans");
+    }
+  });
+
+  it.each(ROOTS)("VT-2 mailPlansOf refuses MALEBOLGE_MAIL_PLANS equal to root %s", (root) => {
+    expect(() => mailPlansOf(withPlans(root), "room", ROOTS)).toThrow(OUTSIDE_ROOT);
+  });
+
+  it.each(ROOTS)("VT-2 mailPlansOf refuses MALEBOLGE_MAIL_PLANS under root %s", (root) => {
+    expect(() => mailPlansOf(withPlans(`${root}/plans`), "room", ROOTS)).toThrow(OUTSIDE_ROOT);
+  });
+
+  it("VT-2 mailPlansOf allows a sibling sharing a root's prefix, /r2 beside /r", () => {
+    expect(mailPlansOf(withPlans("/r2"), "room", ["/r"])).toBe("/r2");
+    expect(mailPlansOf(withPlans("/h/satan-corpus-other"), "room", ROOTS)).toBe(
+      "/h/satan-corpus-other",
+    );
+  });
+
+  it("VT-2 mailPlansOf refuses /r/..x, which is under /r", () => {
+    expect(() => mailPlansOf(withPlans("/r/..x"), "room", ["/r"])).toThrow(OUTSIDE_ROOT);
+  });
+
+  it.each(RELATIVE)("VT-2 refuses a relative MALEBOLGE_MAIL_PLANS %j", (value) => {
+    const expected = `${KEY} must be an absolute path, not ${JSON.stringify(value)}`;
+    expect(() => mailPlansOf(withPlans(value), "room", ROOTS)).toThrow(expected);
+    expect(() => resolve(withPlans(value))).toThrow(expected);
+  });
+
+  it("VT-2 host ignores MALEBOLGE_MAIL_PLANS, even a relative one", () => {
+    for (const value of RELATIVE) {
+      expect(mailPlansOf({ ...host, [KEY]: value }, "host", ROOTS)).toBeUndefined();
+    }
+    expect(resolve({ ...host, [KEY]: PLANS })).not.toHaveProperty("mailPlans");
+  });
+
+  it("VT-2 resolveConfig refuses MALEBOLGE_MAIL_PLANS under each default root", () => {
+    for (const root of ROOTS) {
+      expect(refusal(withPlans(`${root}/plans`))).toContain(OUTSIDE_ROOT);
+    }
+  });
+
+  it("VT-2 resolveConfig refuses MALEBOLGE_MAIL_PLANS under SATAN_CORPUS_ROOT", () => {
+    const env = { ...withPlans("/corpus/plans"), SATAN_CORPUS_ROOT: "/corpus" };
+    expect(refusal(env)).toContain(OUTSIDE_ROOT);
   });
 });
 
