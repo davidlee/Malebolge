@@ -1,0 +1,18 @@
+schema = "doctrine.observation"
+schema_version = 1
+uid = "01a18f6f-a71b-72d1-8901-0081150d7296"
+recorded_at = "2026-10-31T00:50:21.595246047Z"
+kind = "friction"
+summary = "npx biome broken in the quotient write form; PATH biome works"
+detail = "SL-012 PHASE-02: pi reported node_modules/@biomejs/cli-linux-x64 binary ENOENT under npx biome in the sandbox; the nix biome on PATH (what just fmt-check uses) formats fine. Briefs should say 'biome', not 'npx biome'."
+
+[facets.execution]
+schema_version = 1
+interface = "cli"
+interface_origin = "automatic"
+product_surface = "doctrine"
+product_surface_origin = "automatic"
+command = "observation record"
+command_origin = "automatic"
+repository_context = "primary"
+repository_context_origin = "automatic"
