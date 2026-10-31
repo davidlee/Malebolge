@@ -57,3 +57,20 @@ PHASE-01 probe (VH) ─┬─► 02 plans.ts ─► 03 store+config ─► 04 ma
   RSK-002, DEC-110, DEC-109) are reconcile work, not a phase.
 - The persona sentence in `~/satan-corpus` is the operator's edit; PHASE-07
   only drafts it.
+- Plan revision 2026-10-31 (critical read plus a pi review, operator
+  "yes"): the second mail-tool count test and stale count comments
+  (PHASE-04/EX-7, VT-5); `snapshotOf` takes the mailboxes listing, since a
+  read carries JMAP mailbox ids, not paths (PHASE-02/EX-4); `targetOf`
+  criterion and tests (PHASE-02/EX-7); R4/R5 refusals named (PHASE-04/EX-2);
+  plan-store failure test (PHASE-03/VT-3); sec-6 commands and settings
+  (PHASE-05/EX-7, VT-5); act-record keys pinned; byte-compile mechanism
+  stated; the host plans directory is created by the flakes change; the docs
+  fix covers "Every tool is replay-safe" and "change nothing".
+- For reconcile, not phase work: design sec-9's docs list should also name
+  `docs/internals.md`'s replay-safe line, and design sec-5 cites
+  `gnus-search.el:676-700` for the leading-`/` guard, which is at
+  ~`:1191-1196` (`gnus-search-transform-expression`). Design text is left as
+  locked; `design materialise` owns `design.md`.
+- `gnus-user-format-function-M` (design sec-7) is a global name; the
+  operator's `dl-gnus.el` defines no user format function today. Revisit at
+  PHASE-08 if it collides.
