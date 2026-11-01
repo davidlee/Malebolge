@@ -172,3 +172,37 @@ passed; format, lint, typecheck, full 4463-test Vitest gate and smoke passed.
 ERT has exactly the known 34 mail failures. Logs are
 `.doctrine/state/sl013-approved-*.log`. Preflight form blocker is resolved.
 No operator-supplied private fixtures are required by the authored plan.
+
+### PHASE-01 governance and q attribution
+
+Malebolge DEC-022 and SATAN DEC-104/107 were amended to reflect the
+operator-confirmed room-only direction in the locked SL-013 design: room
+daemon environments use room home; stored cwd remains inspectable; host
+fallback/override and the separate runner remain unchanged. SATAN CON-005 is
+unchanged and ISS-008 remains open. These are governing contracts, not proof
+that implementation or deployment has changed.
+
+The room `~/db/q` source is not available on the host. SL-004 design § The
+variables records the operator-pasted consumer: `q spawn` reads six SATAN
+variables and stores empty values as NULL in `mem.origin`; SL-004 notes record
+one operator-reported room-root `q who` row with `/home/satan`. SL-013 research
+records the operator's report that cwd participates in the origin key; actual
+current q/SQL and downstream retrieval behavior were not directly inspected.
+Therefore changed stored-cwd conversations may produce different future origin
+attribution; any historical fragmentation or retrieval impact is unverified.
+A current room-side q/SQL inspection and changed-cwd end-to-end attribution
+check remain a concrete evidence gap for integration, not a claim of safety or
+of a required q code change. PHASE-03 must align room tool cwd, prompt and
+SATAN_CWD; PHASE-07 documents and checks the running workflow. Host context is
+not substituted into attribution.
+
+- PHASE-01 — decided: apply scoped record amendments based on the explicit
+  operator confirmation recorded in the locked design; preserve all other
+  profile and stored-metadata contracts.
+- PHASE-01 — decided: record the inaccessible room q source and attribution
+  effects as an unverified integration gap; do not infer a downstream fix.
+- PHASE-01 — pi research `run-20261101T060851446Z-2-65ab97bfecaf` hit its
+  request ceiling ($0.0296): omitted cwd caused launch in SATAN instead of
+  Malebolge, so it did not answer. Corrected explicit-root research
+  `run-20261101T061018794Z-5-2c4c95aee328` completed ($0.00333); its claims
+  about retrieval impact and de-fragmentation are hypotheses, not verified.

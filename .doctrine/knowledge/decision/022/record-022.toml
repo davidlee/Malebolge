@@ -3,20 +3,20 @@ version = 1
 
 id = 22
 slug = "satan-cwd-is-the-conversations-stored-cwd-else-the-cwd-its-env-is-built-with"
-title = "SATAN_CWD is the conversation's working directory: its stored cwd, else its env's default"
+title = "SATAN_CWD names the daemon tool environment's effective working directory"
 record_kind = "decision"
 status = "accepted"
 created = "2026-10-24"
-updated = "2026-10-24"
+updated = "2026-11-01"
 tags = []
 
 [facet]                         # every field typed; seeded empty (captured later)
 context = "EnvTarget.cwd is optional; daemonEnv already falls back to the launch dir (host) or room home."
-choice = "SATAN_CWD = target.cwd ?? the daemon env's default cwd: the conversation's working directory. A caller may still run one command elsewhere (RV-012 F-5)."
+choice = "For room-profile environments built by the daemon, SATAN_CWD is the configured room home, the effective tool starting directory, including for existing conversations and wake, thread and bridge turns. For host-profile environments it remains target.cwd when present, otherwise the daemon environment's default cwd. Stored conversation cwd values remain inspectable and are not rewritten. The separate task runner retains its own policy. A caller may run an individual command elsewhere (RV-012 F-5)."
 alternatives = ["Leave SATAN_CWD unset when the agent has no cwd"]
-rationale = "It names the conversation's directory, which is what q records; satan DEC-104/107 keep the stored cwd authoritative."
+rationale = "SATAN_CWD names the effective default directory of the daemon's tools for q attribution; room host-context notes do not set it. SL-013's operator-confirmed room-only direction supersedes the earlier room stored-cwd rule while preserving host behavior."
 consequences = []
-decided_by = "user (accepted agent proposal, 2026-10-24)"
+decided_by = "user (accepted 2026-10-24; room-only amendment confirmed in SL-013 design, 2026-10-31)"
 decided_on = "2026-10-24"
 
 [evidence]                      # free-text citations (supports / contradicts / notes)
