@@ -22,6 +22,7 @@ import {
 import { bootContextOf } from "../boot-context.ts";
 import { contextOf } from "../conversation-context.ts";
 import { durationOf } from "../duration.ts";
+import { WAKE_KIND } from "../entry-kinds.ts";
 import { isRecord } from "../json.ts";
 import { messageOf } from "../message-of.ts";
 import {
@@ -41,8 +42,8 @@ export type { EpisodeClass };
 /** Any JSON value (pi-durable exports only its object form). */
 type JsonValue = JsonObject[string];
 
-/** The task kind, and the entry kind its input is placed as. */
-export const WAKE_KIND = "satan.wake";
+/** The task kind, and the entry kind its input is placed as, kept in `entry-kinds.ts`. */
+export { WAKE_KIND };
 
 export interface WakeInput {
   /** The target, fixed at schedule (W8). */

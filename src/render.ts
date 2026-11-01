@@ -3,7 +3,7 @@
 
 import type { Message } from "@earendil-works/pi-ai";
 import type { AgentEvent, EntryRecord, MessageChange } from "@earendil-works/pi-durable";
-import { HOST_CONTEXT_KIND } from "./conversation-context.ts";
+import { HOST_CONTEXT_KIND, POST_KIND, WAKE_KIND } from "./entry-kinds.ts";
 import { isRecord } from "./json.ts";
 import type {
   AdmissionMessage,
@@ -18,8 +18,8 @@ import type {
   TopicsMessage,
 } from "./protocol.ts";
 import { isEpisodeClass, originKey } from "./threads/origin.ts";
-import { isPostInput, POST_KIND, type PostInput } from "./threads/task.ts";
-import { type EpisodeClass, WAKE_KIND } from "./wake/task.ts";
+import { isPostInput, type PostInput } from "./threads/task.ts";
+import type { EpisodeClass } from "./wake/task.ts";
 
 /** A notice the client makes for itself; it never reaches the daemon. */
 export interface ClientNotice {

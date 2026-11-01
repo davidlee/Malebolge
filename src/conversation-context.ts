@@ -107,10 +107,9 @@ export const conversationExtension: Extension = defineExtension({
 });
 
 /**
- * The entry kind of a host-context note (design sec-input-context): a wake, a post, a
- * bridge turn and the operator's own `pi.user` are all different kinds, and so is this.
+ * The entry kind of a host-context note, kept in `entry-kinds.ts` beside the others.
  */
-export const HOST_CONTEXT_KIND = "malebolge.host-context";
+export { HOST_CONTEXT_KIND } from "./entry-kinds.ts";
 
 /**
  * A host-context note as the daemon submits it: its model-visible text, and the entry

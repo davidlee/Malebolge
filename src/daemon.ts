@@ -20,13 +20,9 @@ import type {
 import type { Profile } from "./config.ts";
 import { answer, errorMessage, fail, write, writeError } from "./connection-reply.ts";
 import { context } from "./context.ts";
-import {
-  HOST_CONTEXT_KIND,
-  HostContextLedger,
-  hostContextNote,
-  hostContextOfEntry,
-} from "./conversation-context.ts";
+import { HostContextLedger, hostContextNote, hostContextOfEntry } from "./conversation-context.ts";
 import type { ConversationPage, Conversations } from "./conversations.ts";
+import { HOST_CONTEXT_KIND, POST_KIND, WAKE_KIND } from "./entry-kinds.ts";
 import { isRecord } from "./json.ts";
 import { messageOf } from "./message-of.ts";
 import { lineSplitter } from "./ndjson.ts";
@@ -57,9 +53,7 @@ import {
   type TopicSummary,
   type TopicsMessage,
 } from "./protocol.ts";
-import { POST_KIND } from "./threads/task.ts";
 import { serveUnix, type UnixServer } from "./unix-socket.ts";
-import { WAKE_KIND } from "./wake/task.ts";
 
 export type Daemon = UnixServer & {
   /** The conversations live operator clients are attached to, each id once (SL-011, DEC-104). */

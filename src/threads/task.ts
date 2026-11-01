@@ -20,6 +20,7 @@ import {
   type TaskRuntime,
   type Tx,
 } from "@earendil-works/pi-durable";
+import { POST_KIND } from "../entry-kinds.ts";
 import { isRecord } from "../json.ts";
 import { type Ending, endingOf } from "../submission-ending.ts";
 import { notifyBestEffort, reasonOf, scheduledKey } from "../task-support.ts";
@@ -28,8 +29,8 @@ import { isOrigin, type Origin, originKey } from "./origin.ts";
 import type { ThreadDeps } from "./extension.ts";
 import { isReaped, threadsDoc } from "./tombstones.ts";
 
-/** The task kind, and the entry kind its input is placed as. */
-export const POST_KIND = "satan.post";
+/** The task kind, and the entry kind its input is placed as, kept in `entry-kinds.ts`. */
+export { POST_KIND };
 
 export type PostInput =
   | {
