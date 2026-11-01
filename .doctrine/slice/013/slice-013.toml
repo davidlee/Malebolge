@@ -1,9 +1,9 @@
 id = 13
 slug = "emacs-topic-management"
 title = "Emacs topic management and CLI capability gaps"
-status = "plan"
+status = "started"
 created = "2026-10-31"
-updated = "2026-10-31"
+updated = "2026-11-01"
 tags = []
 
 [relationships]

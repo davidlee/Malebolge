@@ -148,3 +148,17 @@ Both proposed forms built successfully via `nix develop -c just quotient-forms`
 and their project symlinks now point at the rebuilt store outputs. No
 `quotient allow` approval has been recorded and no implementation charter has
 started. Explicit operator approval was requested for this form expansion.
+
+### Approved form activation
+
+Operator replied `yes` to activating the rebuilt read/write forms and continuing
+SL-013 with Terra sub-orchestrators. Recorded only the exact form identities:
+read 67acb3cd4a8f28fc2093af0edd44bd7ac430bd6ac43329076544d1c8710436be;
+write 21f576d2f4f949ade77d26061941c0066a21f8a04d9e65461f8f252797208a76.
+No server restart was needed to launch reprobes. Both reprobes launched; the
+write reprobe repeats every gate subrecipe serially. Source and contract tests
+remain owned by the relevant phase, with the known mail ERT baseline excluded
+from scope. Do not run two Vitest coverage gates simultaneously.
+
+- Preflight — decided: activate exactly the approved read/write identities
+  after the operator's `yes`; re-probe immediately, retain confinement.
