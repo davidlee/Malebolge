@@ -884,3 +884,36 @@ Operator re-ran `just ert` at `b6823b7`: 172 tests, 138 as expected, 34
 unexpected — all `(mail)`. So the diagnostics escaping change in `ce03c2c` cost
 nothing, and half A is verified green at the current tip: ERT 138/172 non-mail
 clean, `just smoke` nine-for-nine at `7eb5258`. Half B is not started.
+
+### Disclosed: a stray stage at 9518f0a
+
+`9518f0a` ("drop the require for a mode simple.el preloads") was intended to
+carry one file, `emacs/malebolge.el`. It also swept in 21 paths that this slice
+must never stage, so the working tree is now clean and they are tracked:
+
+- `.codex/config.toml` (pre-existing modification, content unchanged on disk)
+- `test/malebolge-mail-ert.el` (pre-existing modification — the 34 mail ERT
+  failures are now backed by committed test code rather than dirty work)
+- the untracked doctrine records: backlog IDE-011, IDE-012, ISS-009 (alias +
+  item files), `mem_01a1917e…`, and `.doctrine/slice/013/research/**`
+- `.vitest/json/output.json` (a test artifact, not this slice's)
+
+The command that created it staged only `emacs/malebolge.el`, and no hook or
+shim config in this repo adds paths; the mechanism is unverified. No commit
+before or after `9518f0a` carries a foreign path (checked commit by commit).
+
+Nothing was lost: every file's content on disk is what it was. What changed is
+tracking status, and the mail-baseline story above. Recovery was **not**
+attempted, because both remaining options touch another writer's work or
+rewrite history:
+
+- forward correction: `git rm --cached` the doctrine records and
+  `.vitest/json/output.json` (restores them to untracked, content intact);
+  `.codex/config.toml` and `test/malebolge-mail-ert.el` would stay committed,
+  since reverting them would discard their newer content;
+- history rewrite of `9518f0a` (10 commits to rebase) — destructive, the
+  operator's call.
+
+- PHASE-06 — escalated: which recovery, if any, is the operator's decision; the
+  slice continues either way, and audit must know the mail baseline moved from
+  "dirty test additions" to "committed at 9518f0a".
