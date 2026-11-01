@@ -706,3 +706,22 @@ passed / 8 failed, exactly the known jail baseline (1 `test/room-behind.test.ts`
 - PHASE-06 (half A) — escalated to the record: no Emacs exists in this jail, so
   the phase cannot be completed here; a host `just ert` and `just smoke` are the
   outstanding evidence.
+
+PHASE-06 half A, later commits in the same charter:
+
+- `bf0dbcc` — a clean attach exit adds no transcript line. Removing comint's own
+  sentinel meant the client's sentinel decided what a dead process says; a
+  status line on a clean end would have contradicted two existing deftests that
+  require an empty transcript after a detach or a failed re-attach. A clean end
+  now writes nothing, marks the queue unavailable, marks unresolved submissions
+  unknown and reports by message only; malformed records, an incomplete final
+  record and every startup failure still write an explicit `[status]` line.
+- `cc421b2` — `test/emacs-attach-smoke.ts` gained checks 6–9 through a bounded
+  worker in this jail (same cwd, no worktree, no model switch): framed output
+  with no record envelope in the transcript, admission-gated draft clearing with
+  the negotiated request-id grammar on the wire, a queue frame filling
+  `*malebolge-queue*` with controls escaped, and executable skew reported with
+  the draft preserved. The seat raised the whole-run bound to six times one
+  check's budget because there are now nine Emacs sessions. Gates on that file:
+  `npx tsc --noEmit` exit 0, `npx eslint test/emacs-attach-smoke.ts` clean,
+  `biome format` clean. Still unrun: the script itself needs `emacs`.
