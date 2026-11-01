@@ -9,6 +9,7 @@
 //                     | ConversationsMessage, the reply to a `list` frame
 //                     | ModelsMessage, the reply to a `models` listing
 //                     | TopicsMessage, the reply to a `topics` listing or a `topic` write
+//                     | AdmissionMessage, the admission report for an operator input
 //                     | ErrorMessage, for a line the daemon could not act on
 //
 // A first-line frame is valid only as a connection's first line, and each ends
@@ -88,6 +89,39 @@ export interface AttachedMessage {
   /** The grant, present only on a connection that asked for it and holds it (design sec-compatibility). */
   capabilities?: readonly Sl013Capability[];
 }
+
+/**
+ * What the daemon reports about one operator submission (design sec-compatibility):
+ * `refused` is a refusal before anything was submitted, `unknown` is a submission or a
+ * status read the daemon could not prove, and the `unanswered*` pair is one terminal
+ * record whose placement — whether an entry was ever added — is what tells them apart.
+ */
+export type AdmissionStatus =
+  | "refused"
+  | "queued"
+  | "placed"
+  | "done"
+  | "unanswered-before-placement"
+  | "unanswered-after-placement"
+  | "unknown";
+
+/**
+ * The daemon's admission report for one operator input, on a negotiated connection
+ * only: a control record, not terminal text. Its status is derived from the actual
+ * durable submission record, never from the fact that a submit call returned a handle,
+ * so `unknown` and `unanswered*` must never be read as an accepted input.
+ */
+// A type alias, not an interface: a frame is JSON on the wire, and only an object
+// literal type carries the implicit index signature `Record<string, unknown>` needs.
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions
+export type AdmissionMessage = {
+  type: "admission";
+  profile: Profile;
+  conversation: number;
+  requestId: string;
+  status: AdmissionStatus;
+  revision: number;
+};
 
 /** What a `list` frame asks for: everything, one topic's ids, the topics themselves, or the catalogue's refs. */
 export type ListQuery =

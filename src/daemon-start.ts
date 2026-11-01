@@ -280,6 +280,7 @@ const serveOptionsOf = (
   onOperatorInput: ((conversation: ConversationId) => Promise<void>) | undefined,
 ): ServeOptions => ({
   socketPath: config.daemonSocket,
+  profile: config.execution.profile,
   conversations,
   beforeInput: satan.refresh,
   orientation: (conversation) => orientationOf(satan.call, conversation),

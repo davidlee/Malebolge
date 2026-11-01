@@ -1,12 +1,19 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { HOST_CONTEXT_KIND, hostContextNote } from "../src/conversation-context.ts";
+import { isRecord } from "../src/json.ts";
+import { encodeLine } from "../src/ndjson.ts";
 import {
   FrameRefused,
+  HOST_CONTEXT_BYTES,
   parseClientMessage,
   parseConnectionMessage,
   parseFirstLineFrame,
   requestIdOf,
+  requestIdVerified,
   topicNameOf,
+  type AdmissionMessage,
+  type AdmissionStatus,
 } from "../src/protocol.ts";
 import { NAME_RULE } from "./harness-fixture.ts";
 
@@ -614,5 +621,160 @@ describe("SL-013 PHASE-02: canonical request identity", () => {
       requestIdOf(NONCE, { content: "hi", mode: "followUp", hostContext: "S" }),
     ];
     expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SL-013 PHASE-04 (VT-2): the host-context note's encoding and the admission
+// frame. A note is a separate durable write whose value is JSON, so its
+// representation is asserted on its own: quotes, delimiters, the context
+// markers, newlines, controls and multibyte text stay data, and the size bound
+// stays the frame's.
+// ---------------------------------------------------------------------------
+
+describe("SL-013 PHASE-04: the host-context note", () => {
+  it("names its kind and encodes the host namespace explicitly", () => {
+    expect(HOST_CONTEXT_KIND).toBe("malebolge.host-context");
+    const note = hostContextNote("/tmp/work");
+    expect(note.data).toEqual({ host: { path: "/tmp/work" } });
+    expect(JSON.parse(note.content)).toEqual({ host: { path: "/tmp/work" } });
+  });
+
+  it("encodes a clear as an explicit null path", () => {
+    const note = hostContextNote(null);
+    expect(note.data).toEqual({ host: { path: null } });
+    expect(JSON.parse(note.content)).toEqual({ host: { path: null } });
+  });
+
+  it.each([
+    ["quotes", '"quoted"'],
+    ["a JSON-looking value", "{host:{path:1}}"],
+    ["a backslash", "back\\slash"],
+    ["a newline", "line\nbreak"],
+    ["control characters", "\u0000\u001f"],
+    ["the absent marker", "A"],
+    ["the null marker", "N"],
+    ["the string marker", "S/tmp/work"],
+    ["a bare marker", "S"],
+    ["multibyte text", "w\u00f6rk/\u65e5"],
+  ])("keeps %s as data", (_name, path) => {
+    const note = hostContextNote(path);
+    expect(note.data).toEqual({ host: { path } });
+    expect(JSON.parse(note.content)).toEqual({ host: { path } });
+    // JSON escaping, not raw bytes: a note never carries a line break or a raw control.
+    expect(note.content).not.toMatch(/[\u0000-\u001f]/u);
+  });
+
+  it("accepts a 4096-byte path and refuses 4097 at the frame", () => {
+    const atLimit = "a".repeat(HOST_CONTEXT_BYTES);
+    expect(Buffer.byteLength(atLimit, "utf8")).toBe(4096);
+    const note = hostContextNote(atLimit);
+    expect(JSON.parse(note.content)).toEqual({ host: { path: atLimit } });
+    // The note is bounded by the path it carries plus its own short JSON envelope.
+    expect(Buffer.byteLength(note.content, "utf8")).toBeLessThanOrEqual(HOST_CONTEXT_BYTES + 64);
+
+    const overLimit = `${atLimit}a`;
+    expect(Buffer.byteLength(overLimit, "utf8")).toBe(4097);
+    const requestId = requestIdFor({ content: "hi", mode: "followUp", hostContext: overLimit });
+    expect(() =>
+      parseClientMessage(
+        JSON.stringify({
+          type: "input",
+          content: "hi",
+          mode: "followUp",
+          hostContext: overLimit,
+          requestId,
+        }),
+      ),
+    ).toThrow(/hostContext|4096|bytes/);
+  });
+});
+
+describe("SL-013 PHASE-04: the request id still binds the three-way context", () => {
+  const THREE_WAY = [
+    ["absent", undefined],
+    ["null", null],
+    ["string", "/tmp/x"],
+  ] as const;
+
+  /** The payload of `hi`, with the context key present only when the sender supplied one. */
+  const payload = (
+    hostContext: string | null | undefined,
+  ): {
+    content: string;
+    mode: "followUp";
+    hostContext?: string | null;
+  } =>
+    hostContext === undefined
+      ? { content: "hi", mode: "followUp" }
+      : { content: "hi", mode: "followUp", hostContext };
+
+  it.each(THREE_WAY)(
+    "accepts the identical %s context and refuses the other two",
+    (_name, hostContext) => {
+      const input = payload(hostContext);
+      const id = requestIdFor(input);
+      expect(requestIdVerified(id, input)).toBe(id);
+      for (const [other, value] of THREE_WAY) {
+        if (other === _name) {
+          continue;
+        }
+        expect(() => requestIdVerified(id, payload(value))).toThrow(/digest|hostContext|SL013/);
+      }
+    },
+  );
+});
+
+describe("SL-013 PHASE-04: the admission frame", () => {
+  const STATUSES: readonly AdmissionStatus[] = [
+    "refused",
+    "queued",
+    "placed",
+    "done",
+    "unanswered-before-placement",
+    "unanswered-after-placement",
+    "unknown",
+  ];
+
+  it("has exactly the seven admission statuses", () => {
+    // Exhaustive by construction: a status renamed or added is a compile error here.
+    const every: Record<AdmissionStatus, true> = {
+      refused: true,
+      queued: true,
+      placed: true,
+      done: true,
+      "unanswered-before-placement": true,
+      "unanswered-after-placement": true,
+      unknown: true,
+    };
+    expect(Object.keys(every).sort()).toEqual([...STATUSES].sort());
+  });
+
+  it("decodes a written frame to the same admission", () => {
+    const admission: AdmissionMessage = {
+      type: "admission",
+      profile: "room",
+      conversation: 12,
+      requestId: requestIdFor({ content: "hi", hostContext: "/tmp/x" }),
+      status: "unanswered-after-placement",
+      revision: 3,
+    };
+    const line = encodeLine(admission);
+    expect(line.endsWith("\n")).toBe(true);
+
+    const decoded: unknown = JSON.parse(line);
+    expect(decoded).toEqual(admission);
+    if (!isRecord(decoded)) {
+      throw new Error(`not a record: ${line}`);
+    }
+    const { type, profile, conversation, requestId, status, revision } = decoded;
+    expect(type).toBe("admission");
+    expect(profile).toBe("room");
+    expect(conversation).toBe(12);
+    expect(requestId).toHaveLength(97);
+    expect(STATUSES).toContain(status);
+    expect(status).toBe("unanswered-after-placement");
+    expect(Number.isInteger(revision)).toBe(true);
+    expect(Number(revision)).toBeGreaterThanOrEqual(1);
   });
 });

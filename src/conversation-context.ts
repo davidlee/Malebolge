@@ -1,6 +1,8 @@
 // One conversation's context, and the two things built from it: the `SATAN_*`
 // variables its tools run with, and the line, rendered as the `conversation`
 // section of its system prompt (design sec-2, sec-5; DEC-018, DEC-019, DEC-021).
+// The operator's host context lives here too: the note it becomes, and the daemon's
+// memory of what each conversation last sent (design sec-host-context).
 //
 // The index stays `topics.ts`'s: this module reads it the one way, never
 // writes, and maps the result purely — so a caller may build the mapping as
@@ -101,3 +103,52 @@ export const conversationExtension: Extension = defineExtension({
     ),
   ],
 });
+
+/**
+ * The entry kind of a host-context note (design sec-input-context): a wake, a post, a
+ * bridge turn and the operator's own `pi.user` are all different kinds, and so is this.
+ */
+export const HOST_CONTEXT_KIND = "malebolge.host-context";
+
+/**
+ * A host-context note as the daemon submits it: its model-visible text, and the entry
+ * data the transcript reads. The value is data — a host path the operator selected,
+ * never a room path, a tool cwd, a topic identity or an instruction — so it travels as
+ * one bounded JSON value with its host namespace named explicitly. JSON escapes it, so
+ * quotes, delimiters, newlines and control characters cannot leave the representation.
+ */
+export interface HostContextNote {
+  content: string;
+  data: { host: { path: string | null } };
+}
+
+/** The note announcing `hostContext`, or the explicit clear when it is `null`. */
+export function hostContextNote(hostContext: string | null): HostContextNote {
+  const data = { host: { path: hostContext } };
+  return { content: JSON.stringify(data), data };
+}
+
+/**
+ * The last host context this daemon knows it submitted, per conversation (design
+ * sec-host-context): unknown — no entry — is distinct from the explicit `null` of a
+ * clear, which is a value like any path. Daemon memory only, so a restart is unknown,
+ * as is anything that made the comparison unprovable.
+ */
+export class HostContextLedger {
+  readonly #sent = new Map<ConversationId, string | null>();
+
+  /** Whether `id`'s comparison calls for a note carrying `value`: unknown, or different. */
+  needsNote(id: ConversationId, value: string | null): boolean {
+    return !this.#sent.has(id) || this.#sent.get(id) !== value;
+  }
+
+  /** `value` reached `id`'s conversation: the next identical one needs no note. */
+  recorded(id: ConversationId, value: string | null): void {
+    this.#sent.set(id, value);
+  }
+
+  /** What `id` last sent is unknown again: the next context-bearing input notes afresh. */
+  invalidated(id: ConversationId): void {
+    this.#sent.delete(id);
+  }
+}

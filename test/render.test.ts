@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { JsonRecord } from "../src/json.ts";
-import { createRenderer, toPrintable } from "../src/render.ts";
+import { createRenderer, type Printable, toPrintable } from "../src/render.ts";
 
 const assistant = (text: string): JsonRecord => ({
   kind: "pi.assistant",
@@ -800,5 +800,55 @@ describe("posts, notices and wakes render as [thread] and [wake] lines in both p
     ).toBe(
       "Satan:\nhello\n[thread] post from 12 (research)\nlook into it\nsee 340\nSatan (continued):\n world\n\n",
     );
+  });
+});
+
+// SL-013 PHASE-04 (VT-1, EX-1): a host-context note is an entry of its own kind, not
+// the operator's typing, so it prints as labelled host context in both presentations,
+// live and replayed from a snapshot; an admission frame is a control record and prints
+// nothing at all.
+describe("SL-013 PHASE-04: host-context notes and admission frames", () => {
+  const presentations = ["terminal", "emacs"] as const;
+  const hostPath = '/tmp/S: "quoted"';
+  /** A note entry as the daemon appends it: its kind, its data, and a user-role JSON message. */
+  const hostNote = {
+    kind: "malebolge.host-context",
+    data: { host: { path: hostPath } },
+    model: [{ role: "user", content: JSON.stringify({ host: { path: hostPath } }) }],
+  };
+  const history = (presentation: (typeof presentations)[number], entry: unknown): string =>
+    renderAll([snapshot([entry])], { presentation });
+  const live = (presentation: (typeof presentations)[number], entry: unknown): string =>
+    renderAll([{ type: "message_end", entry }], { presentation });
+
+  it.each(presentations)(
+    "labels a note as host context in history and live, never as a user turn (%s)",
+    (presentation) => {
+      const printed = history(presentation, hostNote);
+      expect(printed.toLowerCase()).toContain("host context");
+      // Neither presentation's user turn: the operator did not type this.
+      expect(printed).not.toContain("» ");
+      expect(printed).not.toContain("You:");
+      // Nobody typed the note, so it prints live as well as from history, the same way.
+      expect(live(presentation, hostNote)).toBe(printed);
+    },
+  );
+
+  it.each(presentations)("still renders a pi.user entry as a user turn (%s)", (presentation) => {
+    const turn = presentation === "terminal" ? "» hi\n" : "You:\nhi\n";
+    expect(history(presentation, user("hi"))).toBe(turn);
+    expect(live(presentation, user("hi"))).toBe(presentation === "terminal" ? "" : turn);
+  });
+
+  it.each(presentations)("renders an admission frame as no output (%s)", (presentation) => {
+    const admission: Printable = {
+      type: "admission",
+      profile: "room",
+      conversation: 12,
+      requestId: "0123456789abcdef0123456789abcdef.0000",
+      status: "queued",
+      revision: 1,
+    };
+    expect(renderAll([admission], { presentation })).toBe("");
   });
 });

@@ -15,6 +15,8 @@ import {
   type ConversationId,
   type EntryRecord,
   MemoryStorage,
+  type Submission,
+  type SubmissionRecord,
 } from "@earendil-works/pi-durable";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { context } from "../src/context.ts";
@@ -30,10 +32,17 @@ import { type Daemon, serve } from "../src/daemon.ts";
 import { isRecord, type JsonRecord } from "../src/json.ts";
 import { refOf } from "../src/models.ts";
 import { encodeLine } from "../src/ndjson.ts";
-import type { ConversationsMessage, TopicSummary, TopicsMessage } from "../src/protocol.ts";
+import type {
+  AdmissionMessage,
+  ConversationsMessage,
+  TopicSummary,
+  TopicsMessage,
+} from "../src/protocol.ts";
 import { type Printable, toPrintable } from "../src/render.ts";
 import { registryOf } from "../src/registry.ts";
 import { satanTools } from "../src/satan-tools.ts";
+import { callerOrigin } from "../src/threads/admission.ts";
+import type { Origin } from "../src/threads/origin.ts";
 import {
   type FakeTool,
   fakeMcpServer,
@@ -1403,66 +1412,68 @@ describe("daemon", () => {
     expect(offered[1]).toContain("notes_read");
   });
 
+  // The negotiated attach and the canonical request id are PHASE-02's helpers, shared
+  // with PHASE-04 so both phases' vectors stay identical (design sec-input-context).
+  const CAPABILITY = "sl013-v1";
+  const NONCE = "0123456789abcdef0123456789abcdef";
+  const V1_ATTACH = { type: "attach", capabilities: [CAPABILITY] } as const;
+
+  const canonicalField = (bytes: Buffer): Buffer =>
+    Buffer.concat([Buffer.from(String(bytes.length), "ascii"), Buffer.from(":"), bytes]);
+
+  const canonicalContext = (value: string | null | undefined): Buffer => {
+    if (value === undefined) {
+      return Buffer.from("A");
+    }
+    return value === null
+      ? Buffer.from("N")
+      : Buffer.concat([Buffer.from("S"), Buffer.from(value, "utf8")]);
+  };
+
+  /** The canonical id of design sec-6, built here so a forged id is a real mismatch. */
+  const requestIdFor = (input: {
+    content: string;
+    mode?: string;
+    hostContext?: string | null | undefined;
+  }): string => {
+    const mode = input.mode ?? "followUp";
+    const payload = Buffer.concat([
+      Buffer.from("SL013/1\n"),
+      canonicalField(Buffer.from(input.content, "utf8")),
+      canonicalField(Buffer.from(mode, "utf8")),
+      canonicalField(canonicalContext(input.hostContext)),
+    ]);
+    return `${NONCE}.${createHash("sha256").update(payload).digest("hex")}`;
+  };
+
+  /** A negotiated attach, once the grant, snapshot and binding are all visible. */
+  const negotiatedAttach = async (
+    frame: unknown = V1_ATTACH,
+  ): Promise<{
+    client: LineClient<Printable>;
+    attached: EventOf<"attached">;
+    snapshot: EventOf<"snapshot">;
+  }> => {
+    const client = await lineClient(socketPath, toPrintable);
+    clients.push(client);
+    client.send(frame);
+    const attached = await Promise.race([
+      client.next(isType("attached")),
+      client.next(isType("error")).then((error) => {
+        throw new Error(`negotiated attach refused: ${error.message}`);
+      }),
+      client.closed().then(() => {
+        throw new Error("daemon closed before granting sl013-v1");
+      }),
+    ]);
+    const snapshot = await client.next(isType("snapshot"));
+    return { client, attached, snapshot };
+  };
+
+  const submissionOf = (requestId: string): Promise<SubmissionRecord | undefined> =>
+    test.harness.commit((tx) => tx.submissionByRequest(test.root.id, requestId), context);
+
   describe("SL-013 PHASE-02 negotiation and request identity", () => {
-    const CAPABILITY = "sl013-v1";
-    const NONCE = "0123456789abcdef0123456789abcdef";
-    const V1_ATTACH = { type: "attach", capabilities: [CAPABILITY] } as const;
-
-    const canonicalField = (bytes: Buffer): Buffer =>
-      Buffer.concat([Buffer.from(String(bytes.length), "ascii"), Buffer.from(":"), bytes]);
-
-    const canonicalContext = (value: string | null | undefined): Buffer => {
-      if (value === undefined) {
-        return Buffer.from("A");
-      }
-      return value === null
-        ? Buffer.from("N")
-        : Buffer.concat([Buffer.from("S"), Buffer.from(value, "utf8")]);
-    };
-
-    /** The canonical id of design sec-6, built here so a forged id is a real mismatch. */
-    const requestIdFor = (input: {
-      content: string;
-      mode?: string;
-      hostContext?: string | null | undefined;
-    }): string => {
-      const mode = input.mode ?? "followUp";
-      const payload = Buffer.concat([
-        Buffer.from("SL013/1\n"),
-        canonicalField(Buffer.from(input.content, "utf8")),
-        canonicalField(Buffer.from(mode, "utf8")),
-        canonicalField(canonicalContext(input.hostContext)),
-      ]);
-      return `${NONCE}.${createHash("sha256").update(payload).digest("hex")}`;
-    };
-
-    /** A negotiated attach, once the grant, snapshot and binding are all visible. */
-    const negotiatedAttach = async (
-      frame: unknown = V1_ATTACH,
-    ): Promise<{
-      client: LineClient<Printable>;
-      attached: EventOf<"attached">;
-      snapshot: EventOf<"snapshot">;
-    }> => {
-      const client = await lineClient(socketPath, toPrintable);
-      clients.push(client);
-      client.send(frame);
-      const attached = await Promise.race([
-        client.next(isType("attached")),
-        client.next(isType("error")).then((error) => {
-          throw new Error(`negotiated attach refused: ${error.message}`);
-        }),
-        client.closed().then(() => {
-          throw new Error("daemon closed before granting sl013-v1");
-        }),
-      ]);
-      const snapshot = await client.next(isType("snapshot"));
-      return { client, attached, snapshot };
-    };
-
-    const submissionOf = (requestId: string): Promise<unknown> =>
-      test.harness.commit((tx) => tx.submissionByRequest(test.root.id, requestId), context);
-
     const operatorEntries = async (): Promise<readonly unknown[]> =>
       (await test.root.entries({}, 50, undefined, context)).items.filter(
         (entry) => entry.kind === "pi.user",
@@ -1690,6 +1701,756 @@ describe("daemon", () => {
       const error = await client.next(isType("error"));
       expect(error.message).toMatch(/hostContext|4096|bytes/);
       expect(test.faux.state.callCount).toBe(0);
+    });
+  });
+
+  // SL-013 PHASE-04 (VT-1): host-context notes and durable admission. Each operator
+  // submission carries a three-way context; the daemon writes a note only when the
+  // conversation's last-sent value differs or is unknown, then submits the operator's
+  // own input, and reports admission from the submission record it actually read.
+  describe("SL-013 PHASE-04 host-context notes and durable admission", () => {
+    /** A host-context note's entry kind (design sec-input-context): never a `pi.user` turn. */
+    const HOST_CONTEXT_KIND = "malebolge.host-context";
+
+    /** The answer every unheld model call gets; unused scripted answers are harmless. */
+    const plainAnswer: FauxResponseFactory = () => fauxAssistantMessage([fauxText("ok")]);
+
+    /** Scripts `count` plain answers, so a note's own turn cannot run the script dry. */
+    const answering = (count = 12): void => {
+      test.faux.setResponses(Array.from({ length: count }, () => plainAnswer));
+    };
+
+    /** The transcript oldest first: where a note sits relative to the operator inputs. */
+    const transcript = async (
+      conversation: Conversation = test.root,
+    ): Promise<readonly EntryRecord[]> => {
+      const page = await conversation.entries({}, 50, undefined, context);
+      return [...page.items].reverse();
+    };
+
+    /** Every host-context note entry, oldest first. */
+    const notes = async (): Promise<readonly EntryRecord[]> =>
+      (await transcript()).filter((entry) => entry.kind === HOST_CONTEXT_KIND);
+
+    /** Every operator input entry (`pi.user`), oldest first. */
+    const inputs = async (): Promise<readonly EntryRecord[]> =>
+      (await transcript()).filter((entry) => entry.kind === "pi.user");
+
+    /** The one entry of `entries`, or a failure naming what the transcript lacked. */
+    const only = (entries: readonly EntryRecord[], what: string): EntryRecord => {
+      const [entry] = entries;
+      if (entry === undefined) {
+        throw new Error(`no ${what} entry in the transcript`);
+      }
+      return entry;
+    };
+
+    /** The host path a note encodes, read from its model-visible text as a model would. */
+    const notePath = (entry: EntryRecord): string | null => {
+      const parsed: unknown = JSON.parse(entryText(entry));
+      const host = isRecord(parsed) ? parsed["host"] : undefined;
+      const path = isRecord(host) ? host["path"] : undefined;
+      if (path !== null && typeof path !== "string") {
+        throw new Error(`not a host-context note: ${entryText(entry)}`);
+      }
+      return path;
+    };
+
+    /** The statuses the daemon may report; a frame outside this set is not readable. */
+    const ADMISSION_STATUSES: readonly string[] = [
+      "refused",
+      "queued",
+      "placed",
+      "done",
+      "unanswered-before-placement",
+      "unanswered-after-placement",
+      "unknown",
+    ];
+
+    /** Whether `value` is one status the daemon reports (a wire value, never a guess). */
+    const isAdmissionStatus = (value: unknown): value is AdmissionMessage["status"] =>
+      typeof value === "string" && ADMISSION_STATUSES.includes(value);
+
+    const admissionOf = (value: unknown): AdmissionMessage => {
+      const frame = isRecord(value) ? value : {};
+      const { profile, conversation, requestId, status, revision } = frame;
+      if (
+        (profile !== "host" && profile !== "room") ||
+        typeof conversation !== "number" ||
+        typeof requestId !== "string" ||
+        !isAdmissionStatus(status) ||
+        typeof revision !== "number"
+      ) {
+        throw new Error(`not an admission frame: ${JSON.stringify(value)}`);
+      }
+      return { type: "admission", profile, conversation, requestId, status, revision };
+    };
+
+    /** Every admission frame `client` received, in arrival order. */
+    const admissionFrames = (client: LineClient<Printable>): AdmissionMessage[] =>
+      client
+        .received()
+        .filter((value) => isRecord(value) && value.type === "admission")
+        .map(admissionOf);
+
+    /** The admission frames naming `requestId`, in arrival order (a retry adds a second). */
+    const admissionsFor = (client: LineClient<Printable>, requestId: string): AdmissionMessage[] =>
+      admissionFrames(client).filter((frame) => frame.requestId === requestId);
+
+    /** Waits until `client` holds `count` admission frames naming `requestId`. */
+    const admissionsAwaiting = async (
+      client: LineClient<Printable>,
+      requestId: string,
+      count = 1,
+    ): Promise<[AdmissionMessage, ...AdmissionMessage[]]> => {
+      await vi.waitFor(() => {
+        expect(admissionsFor(client, requestId)).toHaveLength(count);
+      });
+      // The wait proved the count, so the frames are there; the tuple says so to the reader.
+      const [first, ...rest] = admissionsFor(client, requestId);
+      if (first === undefined) {
+        throw new Error(`no admission frame names ${requestId}`);
+      }
+      return [first, ...rest];
+    };
+
+    /** The admission frame at `index`; the wait above proved it exists. */
+    const admissionAt = (frames: readonly AdmissionMessage[], index: number): AdmissionMessage => {
+      const frame = frames[index];
+      if (frame === undefined) {
+        throw new Error(`no admission frame at ${String(index)}`);
+      }
+      return frame;
+    };
+
+    /** The daemon over `seam`: a test's one injected answer, over a real harness. */
+    const serveSeam = async (seam: Conversations): Promise<void> => {
+      daemon = await serve({
+        socketPath,
+        conversations: Promise.resolve(seam),
+        beforeInput: noGate,
+        orientation: noOrientation,
+        modelRefs: () => FAUX_CATALOG.refs(),
+      });
+    };
+
+    /** The real conversations, with every opened conversation passing through `wrap`. */
+    const wrapping = (wrap: (conversation: Conversation) => Conversation): Conversations => {
+      const api = conversations(test, DEFAULTS, "host", FAUX_CATALOG);
+      return { ...api, open: async (target) => wrap(await api.open(target)) };
+    };
+
+    /** A real conversation whose note writes fail: the note outcome is not established. */
+    const noteFailing = (conversation: Conversation): Conversation =>
+      new Proxy(conversation, {
+        get(target, key): unknown {
+          const member: unknown = Reflect.get(target, key);
+          if (key !== "submit") {
+            return typeof member === "function" ? member.bind(target) : member;
+          }
+          const submit = target.submit.bind(target);
+          return (
+            draft: Parameters<typeof submit>[0],
+            tx: Parameters<typeof submit>[1],
+          ): ReturnType<typeof submit> =>
+            isRecord(draft) && isRecord(draft.entry) && draft.entry.kind === HOST_CONTEXT_KIND
+              ? Promise.reject(new Error(`host-context note write failed`))
+              : submit(draft, tx);
+        },
+      });
+
+    /** A real submission whose status read fails: the daemon cannot prove placement. */
+    const statusUnreadable = (submission: Submission): Submission =>
+      new Proxy(submission, {
+        get(target, key): unknown {
+          if (key === "status") {
+            return (): Promise<never> => Promise.reject(new Error("submission status unavailable"));
+          }
+          const member: unknown = Reflect.get(target, key);
+          return typeof member === "function" ? member.bind(target) : member;
+        },
+      });
+
+    /** A real conversation whose admitted submissions never report a status. */
+    const reportingNothing = (conversation: Conversation): Conversation => {
+      let admitted = false;
+      return new Proxy(conversation, {
+        get(target, key): unknown {
+          const member: unknown = Reflect.get(target, key);
+          if (key === "commit" && admitted) {
+            // The status read's other route: a commit after the admission is unprovable too.
+            return (): Promise<never> => Promise.reject(new Error("submission status unavailable"));
+          }
+          if (key !== "submit") {
+            return typeof member === "function" ? member.bind(target) : member;
+          }
+          const submit = target.submit.bind(target);
+          return async (
+            draft: Parameters<typeof submit>[0],
+            tx: Parameters<typeof submit>[1],
+          ): Promise<Submission> => {
+            const submission = await submit(draft, tx);
+            admitted = true;
+            return statusUnreadable(submission);
+          };
+        },
+      });
+    };
+
+    it("sends no note when the host path is unchanged", async () => {
+      await start();
+      answering();
+      const { client } = await negotiatedAttach();
+      const first = { content: "one", mode: "followUp", hostContext: "/tmp/host" } as const;
+      client.send({ type: "input", ...first, requestId: requestIdFor(first) });
+      await admissionsAwaiting(client, requestIdFor(first));
+      await vi.waitFor(async () => {
+        expect(await notes()).toHaveLength(1);
+        expect(await inputs()).toHaveLength(1);
+      });
+
+      const second = { content: "two", mode: "followUp", hostContext: "/tmp/host" } as const;
+      client.send({ type: "input", ...second, requestId: requestIdFor(second) });
+      await admissionsAwaiting(client, requestIdFor(second));
+      await vi.waitFor(async () => {
+        expect(await inputs()).toHaveLength(2);
+      });
+      // The comparison precedes the input's admission, so no note can arrive later.
+      expect((await notes()).map(notePath)).toEqual(["/tmp/host"]);
+      expect((await inputs()).map(entryText)).toEqual(["one", "two"]);
+    });
+
+    it("sends one note for a changed path, before the operator input is admitted", async () => {
+      await start();
+      // Every model turn's user texts, in call order: the input's own turn must hold the note.
+      const seen: string[][] = [];
+      const observe: FauxResponseFactory = (turn) => {
+        seen.push(turn.messages.filter((message) => message.role === "user").map(textOf));
+        return fauxAssistantMessage([fauxText("ok")]);
+      };
+      test.faux.setResponses(Array.from({ length: 12 }, () => observe));
+      const { client } = await negotiatedAttach();
+
+      const alpha = { content: "alpha", mode: "followUp", hostContext: "/tmp/a" } as const;
+      client.send({ type: "input", ...alpha, requestId: requestIdFor(alpha) });
+      await admissionsAwaiting(client, requestIdFor(alpha));
+      await vi.waitFor(async () => {
+        expect(await notes()).toHaveLength(1);
+      });
+
+      const bravo = { content: "bravo", mode: "followUp", hostContext: "/tmp/b" } as const;
+      const bravoId = requestIdFor(bravo);
+      client.send({ type: "input", ...bravo, requestId: bravoId });
+      const [admission] = await admissionsAwaiting(client, bravoId);
+      await vi.waitFor(async () => {
+        expect(await notes()).toHaveLength(2);
+        expect(await inputs()).toHaveLength(2);
+      });
+
+      // Precedence, not adjacency: the note was submitted and placed before the input.
+      const order = (await transcript()).map((entry): string => {
+        if (entry.kind === "pi.user") {
+          return `input:${entryText(entry)}`;
+        }
+        return entry.kind === HOST_CONTEXT_KIND ? `note:${String(notePath(entry))}` : "";
+      });
+      expect(order.indexOf("note:/tmp/a")).toBeLessThan(order.indexOf("input:alpha"));
+      expect(order.indexOf("note:/tmp/b")).toBeLessThan(order.indexOf("input:bravo"));
+
+      // The model turn that received the input already held the note: the operator's
+      // message is never placed under a stale context.
+      const bravoTurn = seen.find((texts) => texts.includes("bravo"));
+      if (bravoTurn === undefined) {
+        throw new Error("the model never saw the bravo input");
+      }
+      const noteAt = bravoTurn.findIndex((text) => text.includes("/tmp/b"));
+      expect(noteAt).toBeGreaterThanOrEqual(0);
+      expect(noteAt).toBeLessThan(bravoTurn.indexOf("bravo"));
+
+      // The operator input keeps its own id, its kind and its exact content.
+      const operator = (await inputs())[1];
+      if (operator === undefined) {
+        throw new Error("the bravo input was never placed");
+      }
+      expect(operator.kind).toBe("pi.user");
+      expect(entryText(operator)).toBe("bravo");
+      expect(await submissionOf(bravoId)).toBeDefined();
+      // One admission per operator submission: the notes added none, so revisions are 1 and 2.
+      expect(admission.revision).toBe(2);
+      expect(admissionFrames(client).map((frame) => frame.revision)).toEqual([1, 2]);
+    });
+
+    it("sends an explicit clear as a note with a null path, and does not repeat it", async () => {
+      await start();
+      answering();
+      const { client } = await negotiatedAttach();
+      const set = { content: "at-a", mode: "followUp", hostContext: "/tmp/a" } as const;
+      client.send({ type: "input", ...set, requestId: requestIdFor(set) });
+      await vi.waitFor(async () => {
+        expect(await notes()).toHaveLength(1);
+      });
+
+      const clear = { content: "cleared", mode: "followUp", hostContext: null } as const;
+      client.send({ type: "input", ...clear, requestId: requestIdFor(clear) });
+      await admissionsAwaiting(client, requestIdFor(clear));
+      await vi.waitFor(async () => {
+        expect((await notes()).map(notePath)).toEqual(["/tmp/a", null]);
+      });
+
+      // `null` is a recorded value, not an unknown: clearing twice sends nothing the second time.
+      const again = { content: "still clear", mode: "followUp", hostContext: null } as const;
+      client.send({ type: "input", ...again, requestId: requestIdFor(again) });
+      await admissionsAwaiting(client, requestIdFor(again));
+      await vi.waitFor(async () => {
+        expect(await inputs()).toHaveLength(3);
+      });
+      expect((await notes()).map(notePath)).toEqual(["/tmp/a", null]);
+    });
+
+    it("sends no note when the frame carries no hostContext, and changes no comparison", async () => {
+      await start();
+      answering();
+      const { client } = await negotiatedAttach();
+      const set = { content: "set", mode: "followUp", hostContext: "/tmp/a" } as const;
+      client.send({ type: "input", ...set, requestId: requestIdFor(set) });
+      await vi.waitFor(async () => {
+        expect(await notes()).toHaveLength(1);
+      });
+
+      const silent = { content: "no context", mode: "followUp" } as const;
+      client.send({ type: "input", ...silent, requestId: requestIdFor(silent) });
+      await admissionsAwaiting(client, requestIdFor(silent));
+      await vi.waitFor(async () => {
+        expect(await inputs()).toHaveLength(2);
+      });
+      expect(await notes()).toHaveLength(1);
+
+      // The absent frame was no update, so the same value once more still needs no note.
+      const repeat = { content: "set again", mode: "followUp", hostContext: "/tmp/a" } as const;
+      client.send({ type: "input", ...repeat, requestId: requestIdFor(repeat) });
+      await admissionsAwaiting(client, requestIdFor(repeat));
+      await vi.waitFor(async () => {
+        expect(await inputs()).toHaveLength(3);
+      });
+      expect((await notes()).map(notePath)).toEqual(["/tmp/a"]);
+    });
+
+    it("writes the note as its own kind, whose model content is bounded JSON naming the host namespace", async () => {
+      await start();
+      answering();
+      const { client } = await negotiatedAttach();
+      const hostContext = '/tmp/S: "quoted"\n\u0000 w\u00f6rk/\u65e5';
+      const frame = { content: "hi", mode: "followUp", hostContext } as const;
+      client.send({ type: "input", ...frame, requestId: requestIdFor(frame) });
+      await admissionsAwaiting(client, requestIdFor(frame));
+      await vi.waitFor(async () => {
+        expect(await notes()).toHaveLength(1);
+      });
+
+      const note = only(await notes(), "host-context note");
+      expect(note.kind).toBe(HOST_CONTEXT_KIND);
+      expect(note.kind).not.toBe("pi.user");
+      // The data names the host namespace explicitly, and so does the model-visible text.
+      expect(note.data).toEqual({ host: { path: hostContext } });
+      const content = entryText(note);
+      expect(JSON.parse(content)).toEqual({ host: { path: hostContext } });
+      // Quotes, markers, newlines and controls stay data: the JSON text carries no raw control.
+      expect(content).not.toMatch(/[\u0000-\u001f]/u);
+      expect(Buffer.byteLength(content, "utf8")).toBeLessThanOrEqual(
+        Buffer.byteLength(hostContext, "utf8") + 64,
+      );
+      // The operator's input is untouched by the note that preceded it.
+      expect((await inputs()).map(entryText)).toEqual(["hi"]);
+    });
+
+    it("does not submit the operator input when its note fails", async () => {
+      test = await openTestHarness([]);
+      answering();
+      await serveSeam(wrapping(noteFailing));
+      const { client } = await negotiatedAttach();
+      const frame = { content: "hi", mode: "followUp", hostContext: "/tmp/a" } as const;
+      const requestId = requestIdFor(frame);
+      client.send({ type: "input", ...frame, requestId });
+
+      const error = await client.next(isType("error"));
+      expect(error.message).toMatch(/note|host.?context|write/i);
+      // An unestablished note is not an established context: the input is not submitted,
+      // and no admission claims it was.
+      expect(await submissionOf(requestId)).toBeUndefined();
+      expect(await inputs()).toHaveLength(0);
+      expect(await notes()).toHaveLength(0);
+      expect(
+        admissionFrames(client).filter(
+          (admission) => admission.status !== "refused" && admission.status !== "unknown",
+        ),
+      ).toEqual([]);
+    });
+
+    it("reports placed then queued from the real submission records", async () => {
+      await start();
+      const entered = Promise.withResolvers<undefined>();
+      const release = Promise.withResolvers<undefined>();
+      test.faux.setResponses([
+        heldTurn(() => {
+          entered.resolve(undefined);
+        }, release.promise),
+        ...Array.from({ length: 4 }, () => plainAnswer),
+      ]);
+      try {
+        const { client } = await negotiatedAttach();
+
+        const alpha = { content: "alpha", mode: "followUp" } as const;
+        const alphaId = requestIdFor(alpha);
+        client.send({ type: "input", ...alpha, requestId: alphaId });
+        const [placed] = await admissionsAwaiting(client, alphaId);
+        await entered.promise; // alpha's entry is placed and its run is held
+
+        const bravo = { content: "bravo", mode: "followUp" } as const;
+        const bravoId = requestIdFor(bravo);
+        client.send({ type: "input", ...bravo, requestId: bravoId });
+        const [queued] = await admissionsAwaiting(client, bravoId);
+
+        expect(placed.status).toBe("placed");
+        expect(queued.status).toBe("queued");
+        expect(placed.profile).toBe("host");
+        expect(placed.conversation).toBe(test.root.id);
+        expect(queued.conversation).toBe(test.root.id);
+        expect([placed.revision, queued.revision]).toEqual([1, 2]);
+        expect((await submissionOf(bravoId))?.status).toBe("queued");
+
+        // Once the held run lets go, the queued input is placed and answered.
+        release.resolve(undefined);
+        await vi.waitFor(async () => {
+          expect((await submissionOf(bravoId))?.status).toBe("done");
+        });
+      } finally {
+        release.resolve(undefined); // a failed assertion must not strand the held run
+      }
+    });
+
+    it("reports done when the same id is submitted again after it was answered", async () => {
+      await start();
+      const entered = Promise.withResolvers<undefined>();
+      const release = Promise.withResolvers<undefined>();
+      test.faux.setResponses([
+        heldTurn(() => {
+          entered.resolve(undefined);
+        }, release.promise),
+        ...Array.from({ length: 4 }, () => plainAnswer),
+      ]);
+      try {
+        const { client } = await negotiatedAttach();
+        // `heldTurn` holds the run whose last user text is `alpha`, so this one holds.
+        const frame = { content: "alpha", mode: "followUp" } as const;
+        const requestId = requestIdFor(frame);
+
+        client.send({ type: "input", ...frame, requestId });
+        const [first] = await admissionsAwaiting(client, requestId);
+        expect(first.status).toBe("placed");
+        await entered.promise;
+        release.resolve(undefined);
+        await vi.waitFor(async () => {
+          expect((await submissionOf(requestId))?.status).toBe("done");
+        });
+
+        // The same id with the same payload is the existing submission, not a second input.
+        client.send({ type: "input", ...frame, requestId });
+        const again = admissionAt(await admissionsAwaiting(client, requestId, 2), 1);
+        expect(again.status).toBe("done");
+        expect((await inputs()).map(entryText)).toEqual(["alpha"]);
+        expect(runEnds(client)).toBeGreaterThanOrEqual(1);
+      } finally {
+        release.resolve(undefined); // a failed assertion must not strand the held run
+      }
+    });
+
+    it("reports unanswered-after-placement for a placed input that was withdrawn", async () => {
+      await start();
+      const entered = Promise.withResolvers<undefined>();
+      const release = Promise.withResolvers<undefined>();
+      test.faux.setResponses([
+        heldTurn(() => {
+          entered.resolve(undefined);
+        }, release.promise),
+        ...Array.from({ length: 4 }, () => plainAnswer),
+      ]);
+      try {
+        const { client } = await negotiatedAttach();
+        const frame = { content: "alpha", mode: "followUp" } as const;
+        const requestId = requestIdFor(frame);
+
+        client.send({ type: "input", ...frame, requestId });
+        const [admission] = await admissionsAwaiting(client, requestId);
+        expect(admission.status).toBe("placed");
+        await entered.promise; // placed, and its run is held
+
+        // A withdrawal on the real harness: the placed input settles unanswered, entry kept.
+        const withdrawn = test.root.abort(context);
+        release.resolve(undefined);
+        await withdrawn;
+        await vi.waitFor(async () => {
+          expect((await submissionOf(requestId))?.status).toBe("unanswered");
+        });
+        const record = await submissionOf(requestId);
+        expect(record?.status).toBe("unanswered");
+        expect(record?.status === "unanswered" ? record.entry : undefined).toBeDefined();
+
+        client.send({ type: "input", ...frame, requestId });
+        const again = admissionAt(await admissionsAwaiting(client, requestId, 2), 1);
+        expect(again.status).toBe("unanswered-after-placement");
+        expect((await inputs()).map(entryText)).toEqual(["alpha"]);
+      } finally {
+        release.resolve(undefined); // a failed assertion must not strand the held run
+      }
+    });
+
+    it("reports unanswered-before-placement for a queued input that was withdrawn", async () => {
+      await start();
+      const entered = Promise.withResolvers<undefined>();
+      const release = Promise.withResolvers<undefined>();
+      test.faux.setResponses([
+        heldTurn(() => {
+          entered.resolve(undefined);
+        }, release.promise),
+        ...Array.from({ length: 4 }, () => plainAnswer),
+      ]);
+      try {
+        const { client } = await negotiatedAttach();
+
+        const alpha = { content: "alpha", mode: "followUp" } as const;
+        client.send({ type: "input", ...alpha, requestId: requestIdFor(alpha) });
+        await entered.promise; // the conversation is busy: the next input queues
+
+        const bravo = { content: "bravo", mode: "followUp" } as const;
+        const bravoId = requestIdFor(bravo);
+        client.send({ type: "input", ...bravo, requestId: bravoId });
+        await admissionsAwaiting(client, bravoId);
+        await vi.waitFor(async () => {
+          expect((await submissionOf(bravoId))?.status).toBe("queued");
+        });
+
+        const withdrawn = test.root.abort(context);
+        release.resolve(undefined);
+        await withdrawn;
+        await vi.waitFor(async () => {
+          expect((await submissionOf(bravoId))?.status).toBe("unanswered");
+        });
+        const record = await submissionOf(bravoId);
+        expect(record?.status).toBe("unanswered");
+        // Withdrawn while still queued: it never reached the transcript.
+        expect(record?.status === "unanswered" ? record.entry : "kept").toBeUndefined();
+
+        client.send({ type: "input", ...bravo, requestId: bravoId });
+        const again = admissionAt(await admissionsAwaiting(client, bravoId, 2), 1);
+        expect(again.status).toBe("unanswered-before-placement");
+        expect((await inputs()).map(entryText)).toEqual(["alpha"]);
+      } finally {
+        release.resolve(undefined); // a failed assertion must not strand the held run
+      }
+    });
+
+    it("reports unknown when the submission's own status cannot be proven", async () => {
+      test = await openTestHarness([]);
+      answering();
+      await serveSeam(wrapping(reportingNothing));
+      const { client } = await negotiatedAttach();
+      const frame = { content: "hi", mode: "followUp" } as const;
+      const requestId = requestIdFor(frame);
+      client.send({ type: "input", ...frame, requestId });
+
+      const [admission] = await admissionsAwaiting(client, requestId);
+      expect(admission.status).toBe("unknown");
+      // Unknown is not a refusal and not a placement claim: the input is durable, once.
+      expect(await submissionOf(requestId)).toBeDefined();
+      expect((await inputs()).map(entryText)).toEqual(["hi"]);
+    });
+
+    it("reports refused, with the error frame, for a digest mismatch, and submits nothing", async () => {
+      await start();
+      answering();
+      const { client } = await negotiatedAttach();
+      const sent = { content: "hi", mode: "steer", hostContext: "/tmp/x" } as const;
+      // A canonical id for a different context: the same grammar, a real mismatch.
+      const requestId = requestIdFor({ content: "hi", mode: "steer", hostContext: "/tmp/y" });
+      client.send({ type: "input", ...sent, requestId });
+
+      const error = await client.next(isType("error"));
+      expect(error.message).toMatch(/requestId|request id|digest|SL013/);
+      const [refused] = await admissionsAwaiting(client, requestId);
+      expect(refused.status).toBe("refused");
+      expect(refused.conversation).toBe(test.root.id);
+      expect(refused.revision).toBe(1);
+      // Nothing crossed to pi-durable: no submission, no note, no `pi.user` entry.
+      expect(await submissionOf(requestId)).toBeUndefined();
+      expect(await inputs()).toHaveLength(0);
+      expect(await notes()).toHaveLength(0);
+    });
+
+    it("withholds notes and admission frames from an unnegotiated connection", async () => {
+      await start();
+      answering();
+      const client = await attach();
+      client.send({ type: "input", content: "hi", requestId: "legacy:1" });
+      await client.next(isType("run_end"));
+
+      expect((await inputs()).map(entryText)).toEqual(["hi"]);
+      // Another producer's input creates no note, and a legacy connection holds no admission.
+      expect(await notes()).toHaveLength(0);
+      expect(admissionFrames(client)).toEqual([]);
+    });
+
+    it("sends no note or admission frame for the daemon's own orientation text", async () => {
+      await start(
+        openTestHarness([]),
+        () => Promise.resolve(),
+        () => Promise.resolve("<orient>fresh</orient>"),
+      );
+      answering();
+      const { client } = await negotiatedAttach();
+      client.send({ type: "orient" });
+      await client.next(isType("run_end"));
+
+      expect((await inputs()).map(entryText)).toEqual(["<orient>fresh</orient>"]);
+      expect(await notes()).toHaveLength(0);
+      expect(admissionFrames(client)).toEqual([]);
+    });
+
+    it("serializes two connections' context-bearing pairs without interleaving them", async () => {
+      await start();
+      answering();
+      const first = await negotiatedAttach();
+      const second = await negotiatedAttach();
+      const alpha = { content: "alpha", mode: "followUp", hostContext: "/tmp/a" } as const;
+      const bravo = { content: "bravo", mode: "followUp", hostContext: "/tmp/b" } as const;
+      first.client.send({ type: "input", ...alpha, requestId: requestIdFor(alpha) });
+      second.client.send({ type: "input", ...bravo, requestId: requestIdFor(bravo) });
+      await admissionsAwaiting(first.client, requestIdFor(alpha));
+      await admissionsAwaiting(second.client, requestIdFor(bravo));
+      await vi.waitFor(async () => {
+        expect(await notes()).toHaveLength(2);
+        expect(await inputs()).toHaveLength(2);
+      });
+
+      // Each input follows its own connection's note: a pair never interleaves with the
+      // other's, so no input is placed under the other connection's context (EX-1).
+      const declared = new Map([
+        ["alpha", "/tmp/a"],
+        ["bravo", "/tmp/b"],
+      ]);
+      let preceding: string | null | undefined;
+      for (const entry of await transcript()) {
+        if (entry.kind === HOST_CONTEXT_KIND) {
+          preceding = notePath(entry);
+        } else if (entry.kind === "pi.user") {
+          expect(preceding).toBe(declared.get(entryText(entry)));
+          preceding = undefined;
+        }
+      }
+    });
+
+    // Notes are writes of their own kind, so the human origin a conversation's turn
+    // carries is still the operator's `pi.user` entry (design sec-input-context).
+    describe("human origin", () => {
+      const originOf = (id: ConversationId): Promise<Origin> =>
+        test.harness.commit((tx) => callerOrigin(tx, id), context);
+
+      it("keeps the first and only operator input as the origin when it carried context", async () => {
+        await start();
+        answering();
+        const { client } = await negotiatedAttach();
+        const frame = { content: "only", mode: "followUp", hostContext: "/tmp/a" } as const;
+        client.send({ type: "input", ...frame, requestId: requestIdFor(frame) });
+        await admissionsAwaiting(client, requestIdFor(frame));
+        await vi.waitFor(async () => {
+          expect(await notes()).toHaveLength(1);
+          expect(await inputs()).toHaveLength(1);
+        });
+
+        const operator = only(await inputs(), "pi.user");
+        expect(only(await notes(), "host-context note").kind).not.toBe("pi.user");
+        expect(await originOf(test.root.id)).toEqual({
+          conversation: test.root.id,
+          entry: operator.id,
+          kind: "human",
+        });
+      });
+
+      it("keeps an older human origin while a context-bearing submission is queued", async () => {
+        await start();
+        const entered = Promise.withResolvers<undefined>();
+        const release = Promise.withResolvers<undefined>();
+        test.faux.setResponses([
+          heldTurn(() => {
+            entered.resolve(undefined);
+          }, release.promise),
+          ...Array.from({ length: 6 }, () => plainAnswer),
+        ]);
+        try {
+          const { client } = await negotiatedAttach();
+
+          // `heldTurn` holds the run whose last user text is `alpha`: the older input's.
+          const older = { content: "alpha", mode: "followUp" } as const;
+          client.send({ type: "input", ...older, requestId: requestIdFor(older) });
+          await entered.promise;
+          const olderEntry = only(await inputs(), "pi.user");
+          expect(await originOf(test.root.id)).toEqual({
+            conversation: test.root.id,
+            entry: olderEntry.id,
+            kind: "human",
+          });
+
+          const next = { content: "next", mode: "followUp", hostContext: "/tmp/b" } as const;
+          client.send({ type: "input", ...next, requestId: requestIdFor(next) });
+          await admissionsAwaiting(client, requestIdFor(next));
+          // The submission is queued behind the held run, and a note is never a human origin.
+          expect(await originOf(test.root.id)).toEqual({
+            conversation: test.root.id,
+            entry: olderEntry.id,
+            kind: "human",
+          });
+
+          release.resolve(undefined);
+          await vi.waitFor(async () => {
+            expect((await inputs()).map(entryText)).toEqual(["alpha", "next"]);
+          });
+          await vi.waitFor(async () => {
+            expect(await notes()).toHaveLength(1);
+          });
+          // Once placed, the newer operator input is the origin: still human, still not the note.
+          const nextEntry = (await inputs())[1];
+          if (nextEntry === undefined) {
+            throw new Error("the context-bearing input was never placed");
+          }
+          expect(await originOf(test.root.id)).toEqual({
+            conversation: test.root.id,
+            entry: nextEntry.id,
+            kind: "human",
+          });
+        } finally {
+          release.resolve(undefined); // a failed assertion must not strand the held run
+        }
+      });
+
+      it("keeps a human steer as the origin when it carries context", async () => {
+        await start();
+        answering();
+        const { client } = await negotiatedAttach();
+        const steer = { content: "steer", mode: "steer", hostContext: "/tmp/s" } as const;
+        client.send({ type: "input", ...steer, requestId: requestIdFor(steer) });
+        await admissionsAwaiting(client, requestIdFor(steer));
+        await vi.waitFor(async () => {
+          expect(await notes()).toHaveLength(1);
+          expect(await inputs()).toHaveLength(1);
+        });
+
+        const operator = only(await inputs(), "pi.user");
+        expect(only(await notes(), "host-context note").kind).not.toBe("pi.user");
+        expect(await originOf(test.root.id)).toEqual({
+          conversation: test.root.id,
+          entry: operator.id,
+          kind: "human",
+        });
+      });
     });
   });
 

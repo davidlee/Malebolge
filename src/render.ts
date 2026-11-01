@@ -3,8 +3,10 @@
 
 import type { Message } from "@earendil-works/pi-ai";
 import type { AgentEvent, EntryRecord, MessageChange } from "@earendil-works/pi-durable";
+import { HOST_CONTEXT_KIND } from "./conversation-context.ts";
 import { isRecord } from "./json.ts";
 import type {
+  AdmissionMessage,
   AttachedMessage,
   ConversationSummary,
   ConversationsMessage,
@@ -27,6 +29,7 @@ export type Printable =
   | AgentEvent
   | ErrorMessage
   | AttachedMessage
+  | AdmissionMessage
   | ConversationsMessage
   | ModelsMessage
   | TopicsMessage
@@ -141,8 +144,8 @@ function withoutTrailingNewlines(text: string, shown: string): string {
     : text.replace(/\n+$/, "");
 }
 
-/** Which label an input entry's line carries: a post, or a wake. */
-type InputKind = "thread" | "wake";
+/** Which label an input entry's line carries: a post, a wake, or a host-context note. */
+type InputKind = "thread" | "wake" | "context";
 
 /** An input entry as the transcript words it: its label, and the text under the header. */
 interface InputRendering {
@@ -266,13 +269,39 @@ const wakeRendering = (wake: WakeEntryData): InputRendering => ({
   body: wake.intent,
 });
 
-/** An entry's input, if it is a post or a wake; anything else renders as it did. */
+/** A host-context note's data as the transcript reads it: the host path, `null` for a clear. */
+interface HostNoteData {
+  host: { path: string | null };
+}
+
+/** Whether entry data reads as a host-context note's: one path, or the explicit clear. */
+const isHostNote = (value: unknown): value is HostNoteData => {
+  const host = isRecord(value) ? value["host"] : undefined;
+  const path = isRecord(host) ? host["path"] : undefined;
+  return path === null || typeof path === "string";
+};
+
+/**
+ * A host-context note as a transcript line: the host path it named, or `none`. It has
+ * no body, and it is never the operator's speech (design sec-input-context).
+ */
+const hostRendering = (note: HostNoteData): InputRendering => ({
+  kind: "context",
+  header: `host context: ${note.host.path ?? "none"}`,
+  body: "",
+});
+
+/** An entry's input, if it is a post, a wake or a host-context note; anything else renders as it did. */
 function inputOf(entry: EntryRecord): InputRendering | undefined {
   const data = entry.data;
   if (entry.kind === POST_KIND && isPostInput(data)) {
     return postRendering(data);
   }
-  return entry.kind === WAKE_KIND && isWakeEntry(data) ? wakeRendering(data) : undefined;
+  if (entry.kind === WAKE_KIND && isWakeEntry(data)) {
+    return wakeRendering(data);
+  }
+  // A malformed note falls through to the generic rendering every other entry gets.
+  return entry.kind === HOST_CONTEXT_KIND && isHostNote(data) ? hostRendering(data) : undefined;
 }
 
 /** A failed model turn's notice, with the provider's words; nothing for any other message. */
@@ -357,6 +386,8 @@ const lineOf = (
  */
 function notices(p: PresentationTable, interrupt: (out: string) => string): Notices {
   return {
+    // An admission is a control record, never terminal text (design sec-queue-view).
+    admission: silent,
     tool_execution_start: (event) => interrupt(p.tool(`${event.toolName} ${toolArgs(event.args)}`)),
     tool_execution_end: (event): string => {
       const result = messageOf(event.entry);
