@@ -32,7 +32,7 @@ Doctrine records and the config fix are uncommitted. No project gate was run.
 
 ## Harvest
 <!-- single-copy: updated in place each harvest; ids only, never restated content -->
-fresh-as-of: 2026-10-31 · drafting · 15da467
+fresh-as-of: 2026-11-01 · PHASE-02 · 6f561af
 
 ### Produced
 
@@ -206,3 +206,22 @@ not substituted into attribution.
   Malebolge, so it did not answer. Corrected explicit-root research
   `run-20261101T061018794Z-5-2c4c95aee328` completed ($0.00333); its claims
   about retrieval impact and de-fragmentation are hypotheses, not verified.
+
+
+### PHASE-02 checkpoint
+
+PHASE-02 remains in progress at 6f561af, with uncommitted source and test
+edits. Independent contract writer run `run-20261101T061249036Z-2-a4c439fcc579`
+($0.1171) observed 53 red failures. Implementation run
+`run-20261101T062000715Z-12-2435562ab842` hit its request ceiling ($0.1005);
+continuation `run-20261101T063026686Z-26-623028458d99` ($0.0042) reported
+455 targeted passes. Subsequent inspection found missing id refusal, exact
+grant validation, and typed stdout framing. Fix run
+`run-20261101T063100350Z-28-aac537325b30` hit its ceiling ($0.0523) after
+adding a negative test, before fixes. Host targeted run now reports 457 passed,
+1 failed (id-less input refusal times out). Full host gates have not been run
+since these changes; test lint and format remain outstanding. No phase commit
+or completion is claimed. See disposable handover for continuation.
+
+- PHASE-02 — decided: stop at the operator-requested checkpoint with all edits
+  uncommitted; preserve the failing negative control and outstanding gates.
