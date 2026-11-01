@@ -1096,3 +1096,22 @@ Fix is small and local -- `whenBusy` from `mode` in `submitInput`, `"steer"`
 being a value the durable submission already accepts (`src/runner/warning.ts`
 sends one) -- but it is daemon behaviour in a phase chartered for help and
 evidence, so it waits on the operator rather than riding this commit.
+
+### Resolved: the steer now reaches the durable queue
+
+The "steer only on the wire" item above is fixed at `4a74109`. `submitInput`
+carries `message.mode` into the submission's `whenBusy`, which is the value
+`src/runner/warning.ts` already sends; an input that names no mode is passed
+through untouched, so the ungranted path and the store's own follow-up default
+are exactly as they were.
+
+The queue projection test had recorded the old behaviour as intended — its
+first row expected a follow-up for an operator steer, with a comment explaining
+that "the daemon's own submission carries no queue mode". That expectation now
+says steer, and a new test pins the three cases (steer, follow-up, and an input
+naming no mode) against the rows the daemon reports.
+
+Evidence here: `test/daemon.test.ts` 149/149, full suite 4716 tests with 4708
+passing and the same 8 jail-only failures; `tsc`, `eslint` and the flake's
+`biome format` clean. The flip is deliberate and disclosed, not a weakened
+assertion.
