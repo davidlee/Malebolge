@@ -11,7 +11,7 @@
 ;;
 ;; ASSUMED API (PHASE-03; the implementation must provide these names):
 ;;
-;; - `malebolge-attach' starts `malebolge-attach-command' plus "--emacs" in
+;; - `malebolge-attach' starts `malebolge-attach-command' plus "--emacs-v1" in
 ;;   the transcript buffer `malebolge-buffer-name' ("*malebolge*"), whose
 ;;   major mode is `malebolge-transcript-mode' (derived from `comint-mode'),
 ;;   and creates the companion draft buffer `malebolge-draft-buffer-name'
@@ -33,7 +33,7 @@
 ;;
 ;; - `malebolge-attach' with a prefix argument lists the store, prompts over
 ;;   the ids, refuses a switch while the draft holds text, detaches, then
-;;   attaches; the chosen target becomes argv before "--emacs".
+;;   attaches; the chosen target becomes argv before "--emacs-v1".
 ;; - Choosing `new' there asks `Topic: ' over the `--topics' names, default
 ;;   `default': `default' attaches `--new --emacs', a name `--topic NAME
 ;;   --new --emacs', carried as a `(new . TOPIC)' target.
@@ -83,7 +83,6 @@
   (let ((deadline (+ (float-time) 5)))
     (while (and (accept-process-output nil 0.05)
                 (< (float-time) deadline)))))
-
 (defun malebolge-test--frames ()
   "Return the captured bytes as a list of JSON strings, one per line."
   (let ((bytes (or (malebolge-test--capture-bytes) "")))
@@ -110,6 +109,34 @@ old and new processes are read from one place."
    :connection-type 'pipe
    :command (list "sh" "-c" "cat > \"$0\"" malebolge-test--capture-file)))
 
+(defconst malebolge-test--hello
+  "{\"type\":\"hello\",\"mode\":\"emacs-v1\",\"protocol\":\"sl013-v1\"}"
+  "The first record the framed `--emacs-v1' client prints.")
+
+(defun malebolge-test--deliver (buffer text)
+  "Deliver TEXT to BUFFER's attach process filter, as the client would."
+  (with-current-buffer buffer
+    (let ((proc (get-buffer-process (current-buffer))))
+      (when (process-live-p proc)
+        (funcall (process-filter proc) proc text)))))
+
+(defun malebolge-test--reset ()
+  "Kill the attachment's buffers, process, timer and state."
+  (when (fboundp 'malebolge--cancel-startup-timer)
+    (malebolge--cancel-startup-timer))
+  (setq malebolge--attachment nil)
+  (dolist (name (list malebolge-buffer-name malebolge-draft-buffer-name
+                      malebolge-queue-buffer-name))
+    (let ((buffer (get-buffer name)))
+      (when (buffer-live-p buffer)
+        (let ((process (get-buffer-process buffer)))
+          (when (process-live-p process) (delete-process process)))
+        (kill-buffer buffer))))
+  (when (and malebolge-test--capture-file
+             (file-exists-p malebolge-test--capture-file))
+    (delete-file malebolge-test--capture-file)
+    (setq malebolge-test--capture-file nil)))
+
 (defmacro malebolge-test--with-session (&rest body)
   "Run BODY with a live fake process, a transcript and a draft buffer.
 BODY may use `malebolge-test--capture-file', `malebolge-test--wait',
@@ -125,10 +152,7 @@ created by `malebolge-attach' against the fake process."
           (draft nil))
      (unwind-protect
          (progn
-           (when (get-buffer malebolge-buffer-name)
-             (kill-buffer malebolge-buffer-name))
-           (when (and draft-buffer-name (get-buffer draft-buffer-name))
-             (kill-buffer draft-buffer-name))
+           (malebolge-test--reset)
            (cl-letf (((symbol-function 'make-comint-in-buffer)
                       (lambda (_name buffer &rest _args)
                         (with-current-buffer buffer
@@ -136,15 +160,10 @@ created by `malebolge-attach' against the fake process."
              (malebolge-attach))
            (setq transcript (get-buffer malebolge-buffer-name)
                  draft (and draft-buffer-name (get-buffer draft-buffer-name)))
+           ;; The framed client's first record: after it the channel is live.
+           (malebolge-test--deliver transcript (concat malebolge-test--hello "\n"))
            ,@body)
-       (dolist (buf (list draft transcript))
-         (when (buffer-live-p buf)
-           (let ((proc (get-buffer-process buf)))
-             (when (process-live-p proc) (delete-process proc)))
-           (kill-buffer buf)))
-       (when (and malebolge-test--capture-file
-                  (file-exists-p malebolge-test--capture-file))
-         (delete-file malebolge-test--capture-file)))))
+       (malebolge-test--reset))))
 
 (defun malebolge-test--insert-draft (text)
   "Replace the draft buffer text with TEXT, leaving point at end."
@@ -176,8 +195,11 @@ created by `malebolge-attach' against the fake process."
         (should (string-suffix-p "\n" (malebolge-test--capture-bytes)))
         (let ((frame (car (malebolge-test--frame-values))))
           (should (equal "input" (alist-get 'type frame)))
-          (should (equal text (alist-get 'content frame)))))
-      (should (equal "" (malebolge-test--draft-text))))))
+          (should (equal text (alist-get 'content frame)))
+          (should (string-match-p "\\`[0-9a-f]\\{32\\}\\.[0-9a-f]\\{64\\}\\'"
+                                  (alist-get 'requestId frame)))))
+      ;; Sent is not acknowledged: the draft stays until the daemon says so.
+      (should (equal text (malebolge-test--draft-text))))))
 
 (ert-deftest malebolge-submit-refuses-whitespace-only-draft ()
   "An all-whitespace draft is refused and written nowhere."
@@ -205,7 +227,8 @@ created by `malebolge-attach' against the fake process."
         (let ((frame (car (malebolge-test--frame-values))))
           (should (equal "input" (alist-get 'type frame)))
           (should (equal text (alist-get 'content frame)))))
-      (should (equal "" (malebolge-test--draft-text))))))
+      ;; Nothing the transcript shows clears the draft: only an acknowledgement does.
+      (should (equal text (malebolge-test--draft-text))))))
 
 (ert-deftest malebolge-transcript-refuses-comint-eof-and-signal-keys ()
   "C-d, C-c C-d, C-c C-z and C-c C-\\\\ signal and write nothing."
@@ -826,11 +849,11 @@ and the messages from `malebolge-test--messages'."
   "Root, `new', a topic and an id each shape the client's arguments.
 The chosen target reaches the command as --conversation N, before --emacs;
 a `(new . TOPIC)' target names the topic before it asks for a new one."
-  (should (equal '("--emacs") (malebolge--attach-arguments nil)))
-  (should (equal '("--new" "--emacs") (malebolge--attach-arguments "new")))
-  (should (equal '("--topic" "work" "--new" "--emacs")
+  (should (equal '("--emacs-v1") (malebolge--attach-arguments nil)))
+  (should (equal '("--new" "--emacs-v1") (malebolge--attach-arguments "new")))
+  (should (equal '("--topic" "work" "--new" "--emacs-v1")
                  (malebolge--attach-arguments '(new . "work"))))
-  (should (equal '("--conversation" "7" "--emacs")
+  (should (equal '("--conversation" "7" "--emacs-v1")
                  (malebolge--attach-arguments "7"))))
 
 (ert-deftest malebolge-target-labels-read-in-a-message ()
@@ -923,12 +946,12 @@ The client stays attached and the draft survives untouched."
                              started switches)
                        (with-current-buffer buffer (malebolge-test--make-fake t)))))
             (malebolge-attach '(4))))
-        (should (equal '("--conversation" "7" "--emacs") started))
+        (should (equal '("--conversation" "7" "--emacs-v1") started))
         (should (string-match-p "\"quit\"" (or quit-before-attach "")))))))
 
 (ert-deftest malebolge-prefix-argument-asks-for-a-topic-when-creating-a-conversation ()
   "Choosing `new' asks for a topic over the daemon's names, `default' first.
-A name builds --topic NAME --new --emacs through the one argv builder."
+A name builds --topic NAME --new --emacs-v1 through the one argv builder."
   (malebolge-test--with-session
     (malebolge-test--with-target-choice
         '(:stdout "9\twork\tfaux/faux-1\n" :stderr "")
@@ -945,7 +968,7 @@ A name builds --topic NAME --new --emacs through the one argv builder."
                          (plist-get topic-ask :collection)))
           (should (eq t (plist-get topic-ask :require-match)))
           (should (equal "default" (plist-get topic-ask :default))))
-        (should (equal '("--topic" "work" "--new" "--emacs") started))))))
+        (should (equal '("--topic" "work" "--new" "--emacs-v1") started))))))
 
 (ert-deftest malebolge-prefix-argument-keeps-plain-new-for-the-default-topic ()
   "Choosing `new' and then `default' attaches exactly as it did before.
@@ -958,7 +981,7 @@ The topic prompt is still asked, and `default' adds no argv."
                        (malebolge-test--started-args
                         (lambda () (malebolge-attach '(4)))))))
         (should (malebolge-test--offer "Topic: "))
-        (should (equal '("--new" "--emacs") started))))))
+        (should (equal '("--new" "--emacs-v1") started))))))
 
 (ert-deftest malebolge-picker-attaches-to-a-marked-id ()
   "The picker attaches to a marked id: a marked line is offered whole and
@@ -979,7 +1002,7 @@ the client starts with the bare id it names."
                          "12\twork\tfaux/faux-1"
                          "new")
                        malebolge-test--offered))
-        (should (equal '("--conversation" "14" "--emacs") started))))))
+        (should (equal '("--conversation" "14" "--emacs-v1") started))))))
 
 (ert-deftest malebolge-switch-leaves-the-transcript-empty-when-the-second-attach-fails ()
   "A failed second attach reports and leaves the transcript empty, never root."
@@ -1030,7 +1053,7 @@ the daemon predates list"))))
                (lambda (_args) (error "the plain path must not call the client")))
               ((symbol-function 'completing-read)
                (lambda (&rest _) (error "the plain path must not prompt"))))
-      (should (equal '("--emacs")
+      (should (equal '("--emacs-v1")
                      (malebolge-test--started-args (lambda () (malebolge-attach))))))))
 
 ;;; Following survives the switch
@@ -1194,6 +1217,427 @@ Choosing a ref writes --set-topic NAME --model REF and says so."
                                    :type 'user-error)))
         (should (string-match-p "unknown model x"
                                 (error-message-string failure)))))))
+
+
+;;; SL-013 PHASE-06 half A: the negotiated `--emacs-v1' record channel
+
+(defun malebolge-test--record (record)
+  "Deliver RECORD, one framed record, to the attachment's process filter."
+  (let ((line (concat (json-serialize record) "\n")))
+    (malebolge-test--deliver (get-buffer malebolge-buffer-name) line)))
+
+(defun malebolge-test--queue-text ()
+  "The queue buffer's text, or nil when it does not exist."
+  (let ((buffer (get-buffer malebolge-queue-buffer-name)))
+    (and (buffer-live-p buffer) (with-current-buffer buffer (buffer-string)))))
+
+(defun malebolge-test--attach-raw ()
+  "Attach to a fake process and leave the attachment in its startup phase."
+  (let ((malebolge-attach-command (list "true")))
+    (cl-letf (((symbol-function 'make-comint-in-buffer)
+               (lambda (_name buffer &rest _args)
+                 (with-current-buffer buffer
+                   (malebolge-test--make-fake)))))
+      (malebolge-attach))))
+
+(defun malebolge-test--queue-record (revision rows &optional conversation state)
+  "A queue record for CONVERSATION at REVISION carrying ROWS.
+STATE defaults to \"ok\"."
+  (list :type "queue"
+        :profile "room"
+        :conversation (or conversation 4)
+        :revision revision
+        :state (or state "ok")
+        :rows (apply #'vector rows)
+        :truncated :false))
+
+(defun malebolge-test--queue-row (submission mode actor text &optional truncated)
+  "One queue row for SUBMISSION, MODE and ACTOR, showing TEXT."
+  (list :submission submission :mode mode :actor actor :text text
+        :textTruncated (if truncated t :false)))
+
+(defun malebolge-test--outcome (type request-id status revision &optional conversation)
+  "An admission or settlement record of TYPE for REQUEST-ID and STATUS."
+  (list :type type
+        :profile "room"
+        :conversation (or conversation 4)
+        :requestId request-id
+        :status status
+        :revision revision))
+
+(defun malebolge-test--sent-request-id ()
+  "The request id the first captured input frame carried."
+  (let ((frame (car (malebolge-test--frame-values))))
+    (alist-get 'requestId frame)))
+
+(ert-deftest malebolge-launch-asks-for-the-framed-output-channel ()
+  "Every attachment asks the client for `--emacs-v1', the framed records."
+  (should (equal '("--emacs-v1") (malebolge--attach-arguments nil)))
+  (should (equal '("--new" "--emacs-v1") (malebolge--attach-arguments "new")))
+  (should (equal '("--conversation" "7" "--emacs-v1")
+                 (malebolge--attach-arguments "7"))))
+
+(ert-deftest malebolge-hello-makes-the-channel-ready ()
+  "A valid hello record starts the framed channel and prints nothing."
+  (malebolge-test--with-session
+    (should (eq 'ready (malebolge--state :phase)))
+    (should (equal "" (with-current-buffer transcript (buffer-string))))))
+
+(ert-deftest malebolge-legacy-executable-is-an-explicit-startup-failure ()
+  "An executable that prints usage instead of hello is reported, draft kept."
+  (unwind-protect
+      (progn
+        (malebolge-test--attach-raw)
+        (malebolge-test--insert-draft "keep me")
+        (malebolge-test--deliver (get-buffer malebolge-buffer-name)
+                                 "usage: malebolge-attach [--list]\n")
+        (should (eq 'failed (malebolge--state :phase)))
+        (let ((text (with-current-buffer (get-buffer malebolge-buffer-name)
+                      (buffer-string))))
+          (should (string-match-p "did not start the framed protocol" text))
+          (should (string-match-p "--emacs-v1" text))
+          (should (string-match-p "usage: malebolge-attach" text)))
+        (should (equal "keep me" (malebolge-test--draft-text)))
+        (should (equal "malebolge-attach did not start the framed protocol"
+                       (car (split-string malebolge--last-report ":")))))
+    (malebolge-test--reset)))
+
+(ert-deftest malebolge-missing-hello-times-out ()
+  "No hello before the startup timeout stops the attachment."
+  (unwind-protect
+      (progn
+        (malebolge-test--attach-raw)
+        (malebolge-test--insert-draft "still mine")
+        (malebolge--startup-expired (malebolge--state :process)
+                                    (malebolge--state :generation))
+        (should (eq 'failed (malebolge--state :phase)))
+        (should (string-match-p "did not start the framed protocol"
+                                (with-current-buffer (get-buffer
+                                                      malebolge-buffer-name)
+                                  (buffer-string))))
+        (should (equal "still mine" (malebolge-test--draft-text))))
+    (malebolge-test--reset)))
+
+(ert-deftest malebolge-invalid-first-record-stops-the-attachment ()
+  "A first record that is not the hello is a startup failure, not text."
+  (unwind-protect
+      (progn
+        (malebolge-test--attach-raw)
+        (malebolge-test--deliver (get-buffer malebolge-buffer-name)
+                                 "{\"type\":\"text\",\"text\":\"hi\"}\n")
+        (should (eq 'failed (malebolge--state :phase)))
+        (should-not (string-match-p "\\bhi\\b"
+                                    (with-current-buffer (get-buffer
+                                                          malebolge-buffer-name)
+                                      (buffer-string)))))
+    (malebolge-test--reset)))
+
+(ert-deftest malebolge-startup-output-is-bounded ()
+  "Startup output past the record bound is a startup failure."
+  (unwind-protect
+      (progn
+        (malebolge-test--attach-raw)
+        (malebolge-test--deliver (get-buffer malebolge-buffer-name)
+                                 (make-string 140000 ?x))
+        (should (eq 'failed (malebolge--state :phase))))
+    (malebolge-test--reset)))
+
+(ert-deftest malebolge-text-records-are-reassembled-and-never-raw ()
+  "A text record split across chunks reaches the transcript as text."
+  (malebolge-test--with-session
+    (malebolge-test--deliver transcript "{\"type\":\"te")
+    (malebolge-test--deliver transcript "xt\",\"text\":\"hello\\nthere\\n\"}\n")
+    (let ((text (with-current-buffer transcript (buffer-string))))
+      (should (string-match-p "hello" text))
+      (should (string-match-p "there" text))
+      (should-not (string-match-p "\"type\"" text)))
+    (should (eq 'ready (malebolge--state :phase)))))
+
+(ert-deftest malebolge-invalid-record-stops-the-attachment-and-keeps-copies ()
+  "A malformed record stops the attachment, marks outcomes unknown, keeps text."
+  (malebolge-test--with-session
+    (malebolge-test--insert-draft "unanswered words")
+    (malebolge-test--submit)
+    (malebolge-test--wait)
+    (malebolge-test--deliver transcript "this is not a record\n")
+    (should (eq 'failed (malebolge--state :phase)))
+    (should (equal "unknown" (plist-get (car (malebolge--state :pending)) :status)))
+    (should (equal "unanswered words" (malebolge-test--draft-text)))
+    (should (string-match-p "Queue unavailable" (malebolge-test--queue-text)))
+    (should (string-match-p "attachment stopped"
+                            (with-current-buffer transcript (buffer-string))))))
+
+(ert-deftest malebolge-oversize-record-stops-the-attachment ()
+  "A record past the bounded size is malformed, never a bigger record."
+  (malebolge-test--with-session
+    (malebolge-test--deliver transcript (make-string 140000 ?y))
+    (should (eq 'failed (malebolge--state :phase)))
+    (should (string-match-p "record size"
+                            (with-current-buffer transcript (buffer-string))))))
+
+(ert-deftest malebolge-incomplete-final-record-at-eof-is-an-error ()
+  "A partial record when the client exits is an error, not a text fragment."
+  (malebolge-test--with-session
+    (malebolge-test--deliver transcript "{\"type\":\"text\",\"text\":\"cut")
+    (delete-process (get-buffer-process transcript))
+    (malebolge-test--wait)
+    (should (eq 'failed (malebolge--state :phase)))
+    (should (string-match-p "incomplete final record"
+                            (with-current-buffer transcript (buffer-string))))))
+
+(ert-deftest malebolge-clean-exit-ends-the-attachment-and-says-so ()
+  "A client that exits between records ends the attachment without an error."
+  (malebolge-test--with-session
+    (malebolge-test--deliver transcript "{\"type\":\"text\",\"text\":\"bye\"}\n")
+    (delete-process (get-buffer-process transcript))
+    (malebolge-test--wait)
+    (should (eq 'failed (malebolge--state :phase)))
+    (should (string-match-p "the attachment ended"
+                            (with-current-buffer transcript (buffer-string))))
+    (should (string-match-p "Queue unavailable" (malebolge-test--queue-text)))))
+
+(ert-deftest malebolge-submit-keeps-the-draft-until-a-queued-acknowledgement ()
+  "A matching queued acknowledgement clears an unchanged draft."
+  (malebolge-test--with-session
+    (malebolge-test--insert-draft "hello daemon")
+    (malebolge-test--submit)
+    (malebolge-test--wait)
+    (should (equal "hello daemon" (malebolge-test--draft-text)))
+    (let ((request-id (malebolge-test--sent-request-id)))
+      (malebolge-test--record (malebolge-test--outcome "admission" request-id
+                                                       "queued" 1))
+      (should (equal "" (malebolge-test--draft-text)))
+      (should (string-match-p "queued" malebolge--last-report))
+      (should (plist-get (car (malebolge--state :pending)) :cleared))
+      (should (equal "room" (plist-get (car (malebolge--state :pending)) :profile)))
+      (should (equal 4 (plist-get (car (malebolge--state :pending)) :conversation))))))
+
+(ert-deftest malebolge-changed-draft-is-kept-and-the-snapshot-is-reported ()
+  "A newer draft is never cleared; the earlier snapshot is reported admitted."
+  (malebolge-test--with-session
+    (malebolge-test--insert-draft "first words")
+    (malebolge-test--submit)
+    (malebolge-test--wait)
+    (malebolge-test--insert-draft "first words and more")
+    (malebolge-test--record (malebolge-test--outcome "settlement"
+                                                     (malebolge-test--sent-request-id)
+                                                     "placed" 2))
+    (should (equal "first words and more" (malebolge-test--draft-text)))
+    (should (string-match-p "newer draft text is kept" malebolge--last-report))
+    (should (equal "first words"
+                   (plist-get (car (malebolge--state :pending)) :retained)))))
+
+(ert-deftest malebolge-refused-submission-keeps-the-draft ()
+  "A refusal keeps every character and never resubmits."
+  (malebolge-test--with-session
+    (malebolge-test--insert-draft "refused words")
+    (malebolge-test--submit)
+    (malebolge-test--wait)
+    (malebolge-test--record (malebolge-test--outcome "admission"
+                                                     (malebolge-test--sent-request-id)
+                                                     "refused" 1))
+    (should (equal "refused words" (malebolge-test--draft-text)))
+    (should (string-match-p "refused" malebolge--last-report))
+    (should (= 1 (length (malebolge-test--frames))))))
+
+(ert-deftest malebolge-untracked-outcomes-are-ignored ()
+  "An admission for a request this attachment never sent changes nothing."
+  (malebolge-test--with-session
+    (malebolge-test--insert-draft "mine")
+    (malebolge-test--record (malebolge-test--outcome "admission" "deadbeef" "queued" 1))
+    (should (equal "mine" (malebolge-test--draft-text)))
+    (should-not malebolge--last-report)))
+
+(ert-deftest malebolge-identical-resend-reuses-the-request-id ()
+  "Resending the same exact snapshot reuses its request id."
+  (malebolge-test--with-session
+    (malebolge-test--insert-draft "the same words")
+    (malebolge-test--submit)
+    (malebolge-test--wait)
+    (malebolge-test--submit)
+    (malebolge-test--wait)
+    (let ((ids (mapcar (lambda (frame) (alist-get 'requestId frame))
+                       (malebolge-test--frame-values))))
+      (should (= 2 (length ids)))
+      (should (equal (car ids) (cadr ids))))))
+
+(ert-deftest malebolge-changed-text-needs-a-fresh-request-id ()
+  "A changed payload is a new submission with its own id."
+  (malebolge-test--with-session
+    (malebolge-test--insert-draft "one")
+    (malebolge-test--submit)
+    (malebolge-test--wait)
+    (malebolge-test--record (malebolge-test--outcome "admission"
+                                                     (malebolge-test--sent-request-id)
+                                                     "queued" 1))
+    (malebolge-test--insert-draft "two")
+    (malebolge-test--submit)
+    (malebolge-test--wait)
+    (let ((ids (mapcar (lambda (frame) (alist-get 'requestId frame))
+                       (malebolge-test--frame-values))))
+      (should (= 2 (length ids)))
+      (should-not (equal (car ids) (cadr ids))))))
+
+(ert-deftest malebolge-a-second-submission-waits-for-the-first-acknowledgement ()
+  "One pending operator submission at a time."
+  (malebolge-test--with-session
+    (malebolge-test--insert-draft "one")
+    (malebolge-test--submit)
+    (malebolge-test--wait)
+    (malebolge-test--insert-draft "two")
+    (should-error (malebolge-test--submit) :type 'user-error)
+    (malebolge-test--wait)
+    (should (= 1 (length (malebolge-test--frames))))))
+
+(ert-deftest malebolge-resend-to-another-conversation-is-refused ()
+  "A retained submission is not replayed onto a different conversation."
+  (malebolge-test--with-session
+    (malebolge-test--insert-draft "hello")
+    (malebolge-test--submit)
+    (malebolge-test--wait)
+    (malebolge-test--record (malebolge-test--outcome "admission"
+                                                     (malebolge-test--sent-request-id)
+                                                     "queued" 1))
+    ;; What a reattachment to another conversation looks like: a new
+    ;; generation whose first record binds a different target.
+    (malebolge--set-state :generation (1+ (malebolge--state :generation)))
+    (malebolge--set-state :revision nil)
+    (malebolge--set-state :target nil)
+    (malebolge-test--record (malebolge-test--queue-record 1 nil 9))
+    (malebolge-test--insert-draft "hello")
+    (let ((failure (should-error (malebolge-test--submit) :type 'user-error)))
+      (should (string-match-p "belongs to" (error-message-string failure))))
+    (malebolge-test--wait)
+    (should (= 1 (length (malebolge-test--frames))))
+    (should (equal "hello" (malebolge-test--draft-text)))))
+
+(ert-deftest malebolge-request-id-is-nonce-and-payload-digest ()
+  "The id is 32 hex digits, a period, and the payload's SHA-256."
+  (let ((id (malebolge--request-id "hi" "followUp" 'absent)))
+    (should (string-match-p "\\`[0-9a-f]\\{32\\}\\.[0-9a-f]\\{64\\}\\'" id))
+    (should (equal "11f86fb58b6a4beadd97fa9ac24ab9ffa5b3f74434cc65bbf6ca2a6266e7abe8"
+                   (malebolge--digest "hi" "followUp" 'absent)))
+    (should (equal "3ed1676c82831a799c955875f41e0831a975228c6fde548a35976126aec8c8cf"
+                   (malebolge--digest "\u00e9" "steer" "chair")))
+    (should (equal "adf436deb913ed6bebe4a86e335e1b05d8e82e87cddb760a2013784240d73a21"
+                   (malebolge--digest "hi" "followUp" 'null)))
+    (should-not (equal (malebolge--digest "hi" "followUp" 'absent)
+                       (malebolge--digest "hi" "followUp" 'null)))))
+
+(ert-deftest malebolge-queue-frame-replaces-and-labels-its-rows ()
+  "Each newer queue record replaces the list and explains a steer."
+  (malebolge-test--with-session
+    (malebolge-test--record
+     (malebolge-test--queue-record
+      1 (list (malebolge-test--queue-row 7 "steer" "user" "waiting words")
+              (malebolge-test--queue-row 8 "followUp" "thread" "later words"))))
+    (let ((text (malebolge-test--queue-text)))
+      (should (string-match-p "room conversation 4" text))
+      (should (string-match-p "revision 1" text))
+      (should (string-match-p "7\tsteer (waits for a boundary)\tuser" text))
+      (should (string-match-p "8\tfollow-up\tthread" text)))
+    (malebolge-test--record
+     (malebolge-test--queue-record 2 (list (malebolge-test--queue-row
+                                            8 "followUp" "thread" "later words"))))
+    (let ((text (malebolge-test--queue-text)))
+      (should (string-match-p "revision 2" text))
+      (should (string-match-p "later words" text))
+      (should-not (string-match-p "waiting words" text)))))
+
+(ert-deftest malebolge-stale-queue-revision-is-ignored ()
+  "A record at or below the applied revision never rewrites the list."
+  (malebolge-test--with-session
+    (malebolge-test--record
+     (malebolge-test--queue-record 5 (list (malebolge-test--queue-row
+                                            7 "steer" "user" "newest"))))
+    (malebolge-test--record
+     (malebolge-test--queue-record 4 (list (malebolge-test--queue-row
+                                            6 "steer" "user" "older"))))
+    (let ((text (malebolge-test--queue-text)))
+      (should (string-match-p "newest" text))
+      (should-not (string-match-p "older" text)))))
+
+(ert-deftest malebolge-queue-for-another-conversation-is-ignored ()
+  "The view stays scoped to the conversation this attachment bound."
+  (malebolge-test--with-session
+    (malebolge-test--record
+     (malebolge-test--queue-record 1 (list (malebolge-test--queue-row
+                                            7 "steer" "user" "ours")) 4))
+    (malebolge-test--record
+     (malebolge-test--queue-record 2 (list (malebolge-test--queue-row
+                                            9 "steer" "user" "theirs")) 5))
+    (let ((text (malebolge-test--queue-text)))
+      (should (string-match-p "ours" text))
+      (should-not (string-match-p "theirs" text))
+      (should (equal 1 (malebolge--state :revision))))))
+
+(ert-deftest malebolge-unavailable-queue-is-not-an-empty-queue ()
+  "An unreadable queue says so instead of showing a stale or empty list."
+  (malebolge-test--with-session
+    (malebolge-test--record
+     (malebolge-test--queue-record 1 (list (malebolge-test--queue-row
+                                            7 "steer" "user" "stale"))))
+    (malebolge-test--record (malebolge-test--queue-record 2 nil 4 "unavailable"))
+    (let ((text (malebolge-test--queue-text)))
+      (should (string-match-p "Queue unavailable" text))
+      (should-not (string-match-p "stale" text))
+      (should-not (string-match-p "nothing is queued" text)))))
+
+(ert-deftest malebolge-reattach-clears-the-queue-view ()
+  "A new attachment starts unavailable rather than showing the old list."
+  (malebolge-test--with-session
+    (malebolge-test--record
+     (malebolge-test--queue-record 1 (list (malebolge-test--queue-row
+                                            7 "steer" "user" "old queue"))))
+    (delete-process (get-buffer-process transcript))
+    (unwind-protect
+        (progn
+          (malebolge-test--attach-raw)
+          (let ((text (malebolge-test--queue-text)))
+            (should (string-match-p "Queue unavailable" text))
+            (should-not (string-match-p "old queue" text)))
+          (should-not (malebolge--state :revision)))
+      (malebolge-test--reset))))
+
+(ert-deftest malebolge-hostile-queue-text-is-escaped-not-parsed ()
+  "Controls are escaped, envelopes stay data and truncation is shown."
+  (malebolge-test--with-session
+    (let ((record (malebolge-test--queue-record
+                   1 (list (malebolge-test--queue-row
+                            7 "steer" "wake"
+                            "bell\u0007 and\nbreak\tand {\"type\":\"admission\"}"
+                            t))
+                   4)))
+      (malebolge-test--record (plist-put record :truncated t)))
+    (let ((text (malebolge-test--queue-text)))
+      (should (string-match-p "\\\\x07" text))
+      (should (string-match-p "\\\\n" text))
+      (should (string-match-p "\\\\t" text))
+      (should (string-match-p "\\[text truncated\\]" text))
+      (should (string-match-p "daemon truncated the list" text))
+      ;; The envelope is shown as the queued text's data, never acted on.
+      (should (string-match-p "type" text))
+      (should-not (malebolge--state :pending)))))
+
+(ert-deftest malebolge-escape-shows-controls ()
+  "Every control character is shown, so no text can act on the display."
+  (should (equal "a\\nb\\tc\\x07" (malebolge--escape "a\nb\tc\u0007")))
+  (should (equal "plain" (malebolge--escape "plain"))))
+
+(ert-deftest malebolge-outcome-record-for-another-target-is-ignored ()
+  "A settlement from another conversation never clears this draft."
+  (malebolge-test--with-session
+    (malebolge-test--insert-draft "mine")
+    (malebolge-test--submit)
+    (malebolge-test--wait)
+    (malebolge-test--record (malebolge-test--outcome "admission"
+                                                     (malebolge-test--sent-request-id)
+                                                     "queued" 1))
+    (malebolge-test--insert-draft "newer")
+    (malebolge-test--record (malebolge-test--outcome "settlement"
+                                                     (malebolge-test--sent-request-id)
+                                                     "done" 2 9))
+    (should (equal "newer" (malebolge-test--draft-text)))))
 
 (provide 'malebolge-ert)
 ;;; malebolge-ert.el ends here
