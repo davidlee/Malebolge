@@ -86,6 +86,13 @@ superseded by the operator's Terra instruction and Codex collaboration tools.
   `045a905` and completed the phase. Detail, gates and residual risks:
   `### PHASE-04 landed` under `## Autonomy log`.
 
+- PHASE-06 (half A, defect repair): `3d33001` grants `sl013-v1` in the four
+  framed smoke fixtures; `220ca67` starts the framed client with pipes and a
+  separate stderr pipe instead of a pty. PHASE-06 stays `in_progress` (half B
+  not started, host `just ert`/`just smoke` outstanding). Detail:
+  `### PHASE-06 half A: the two follow-up defects repaired` under
+  `## Autonomy log`.
+
 Preflight baseline at HEAD a2cdbad:
 
 - Design locked at revision 112; RV-032 concluded/current; seven phase sheets
@@ -725,3 +732,82 @@ PHASE-06 half A, later commits in the same charter:
   check's budget because there are now nine Emacs sessions. Gates on that file:
   `npx tsc --noEmit` exit 0, `npx eslint test/emacs-attach-smoke.ts` clean,
   `biome format` clean. Still unrun: the script itself needs `emacs`.
+
+### PHASE-06 half A: the two follow-up defects repaired
+
+Two host-observed defects, fixed in the half-A charter before half B starts.
+Status stays `in_progress`: `just ert` and `just smoke` still need a host.
+
+- `3d33001` — **the smoke's first four framed fixtures grant `sl013-v1`.**
+  Checks 1, 2, 4 and 5 drive the real `malebolge-attach` through Emacs, and
+  the Emacs client now always launches `--emacs-v1`, so it asks for
+  `sl013-v1` and fails closed when the reply is the pre-capability
+  `{type:"attached",conversation:1}`. Their fixtures now carry
+  `capabilities: CAPABILITIES`, as a current daemon's reply does.
+  **Deliberately not changed: check 3.** That check is the *terminal* line
+  client, which negotiates nothing; its fixture keeps the unnegotiated
+  `attached` shape, so the smoke still contains a client that never
+  negotiated a capability (the "no new frame shape for unnegotiated peers"
+  coverage lives in the vitest protocol/daemon suites; nothing was deleted
+  here). The charter said "first five fixtures"; the fifth is the terminal
+  check, and granting it would have destroyed exactly that control.
+- `220ca67` — **the framed client keeps stdout and stderr apart.**
+  `malebolge--start-transcript` used `make-comint-in-buffer`, which gives
+  the child a pty, so the client's `[status]` notices and grant/skew
+  explanations on stderr entered `malebolge--receive`'s record parser; one
+  such line stopped the attachment with "a record was not a JSON object".
+  The launch now goes through `malebolge--start-client`, which uses
+  `make-process` with `:connection-type 'pipe` and an explicit `:stderr`
+  pipe; stdout alone is the record channel. Standard error is collected by
+  `malebolge--collect-stderr` into the hidden
+  `" *malebolge-attach-stderr*"` buffer and is never parsed. It is shown as
+  diagnostics in the two cases the design names: a startup failure (no
+  hello, invalid first record, usage-printing executable — the text is
+  appended after the bounded startup stdout diagnostics) and a stop, where
+  the lines are prefixed "the client said:" so they are attributed to the
+  client and cannot read as daemon text. A clean detach that wrote nothing
+  to stderr still adds no transcript line (`bf0dbcc` retained); a malformed-
+  record stop also shows any stderr under that attribution. The transcript
+  buffer stays a comint buffer: `malebolge--begin` now sets the process mark
+  `comint-exec` used to set, and `malebolge--apply-text` still delivers text
+  records through `comint-output-filter`, so the scroll/follow/refusal
+  deftests are untouched.
+- **Plumbing only, in `test/malebolge-ert.el`:** the seven `cl-letf` stubs
+  of `make-comint-in-buffer` became stubs of `malebolge--start-client`
+  (same fake process, same captured argv). No behavioural assertion was
+  weakened or removed. `malebolge-test--reset` now also deletes the stderr
+  pipe and kills its buffer.
+- **Three new deftests, end-to-end with real `sh` children** (authored, not
+  executed here): `malebolge-stderr-is-captured-apart-from-the-record-channel`
+  (a record-shaped line on stderr leaves the channel ready and the
+  transcript empty), `malebolge-startup-failure-shows-the-clients-stderr`
+  (usage output, startup-failure line, draft kept) and
+  `malebolge-a-stop-shows-stderr-as-the-clients-words` (post-hello refusal
+  attributed to the client).
+- Static checks used in place of Emacs (throwaway `/tmp`, never committed):
+  `node /tmp/elcheck.mjs` (balanced parens/brackets per file),
+  `node /tmp/elvars.mjs` (every `malebolge*` identifier used as a value is
+  defined) and a new `node /tmp/elstubs.mjs` (every `(symbol-function 'X)`
+  stub and `#'malebolge…` reference targets a defined symbol — the class
+  that would catch a stub bound to a renamed seam). All three pass.
+- Gates, seat-run, serial: `biome format .` 0 errors (6 pre-existing
+  broken-symlink warnings); `npx eslint . --max-warnings 0` clean;
+  `npx tsc --noEmit` exit 0; `npx vitest run` 4638 passed / 8 failed
+  (2 files: 1 `test/room-behind.test.ts` + 7
+  `test/runner/project-context-probe.test.ts` fake-git timeouts) — exactly
+  the known jail baseline. `just ert` and `just smoke` remain host-only.
+
+- PHASE-06 (half A, defect 1) — decided: a clean exit keeps writing no
+  `[status]` line, but any stderr the client left is shown under "the client
+  said:" even then. This satisfies the design's "buffer stdout and stderr as
+  startup diagnostics" and gives a post-hello daemon-skew refusal a visible,
+  correctly attributed explanation without reintroducing daemon-looking text
+  into the transcript.
+- PHASE-06 (half A, defect 1) — decided: keep the transcript buffer on
+  comint and replace only the launch (`make-process` + stderr pipe). Bypassing
+  comint's buffer entirely would have changed marker/scroll/follow behaviour
+  the existing deftests assert; a shell wrapper redirecting stderr was
+  rejected as a quoting hazard and a runtime dependency.
+- PHASE-06 (half A, defect 2) — decided: leave smoke check 3 (terminal line
+  client) unnegotiated rather than granting `sl013-v1` to all five fixtures
+  the charter named; it is the smoke's only non-negotiating client.
