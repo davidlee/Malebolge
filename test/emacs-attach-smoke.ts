@@ -9,16 +9,21 @@
 //   2. reattaching to a snapshot of those turns shows each role heading once
 //      and ends the answer with exactly one blank line;
 //   3. terminal attach still runs its line commands locally;
-//   4. (SL-002 PHASE-03) a prefix-argument attach lists the store, picks from
-//      the daemon's own ids, and sends the chosen target's argv;
-//   5. (SL-010 PHASE-07) `new' asks for a topic over the daemon's `--topics'
-//      names and sends `--topic NAME --new`;
+//   4. (SL-002 PHASE-03) a prefix-argument attach asks the topic, then the action,
+//      lists that topic conversations, picks one, and sends its argv;
+//   5. (SL-010 PHASE-07, SL-013 PHASE-06) creating a conversation in a topic
+//      sends --topic NAME --new;
 //   6. (SL-013 PHASE-06) a `--emacs-v1' attach shows the answer in the
 //      transcript, with no record envelope leaking into it;
 //   7. the draft survives the send and clears only on the matching admission,
 //      whose request id the wire carries in the negotiated grammar;
 //   8. a queue frame fills `*malebolge-queue*' with both rows, controls escaped;
-//   9. an executable that refuses `--emacs-v1' is reported as skew, draft kept.
+//   9. an executable that refuses `--emacs-v1' is reported as skew, draft kept;
+//  10. (SL-013 PHASE-06) `C-c C-c' in the draft sends `mode: "steer"' and the host
+//      context the attachment took from the invoking buffer's `default-directory';
+//  11. `C-c C-f' sends the same draft as `mode: "followUp"' with that same context;
+//  12. a context cleared with the context command's prefix argument crosses as JSON
+//      `null' -- the key present and null, not omitted.
 //
 // Event order: like the real daemon, the fake echoes a draft submitted
 // mid-answer only after the answer ends. pi-durable queues input to a busy
@@ -27,7 +32,7 @@
 
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import type { Socket } from "node:net";
 import { join } from "node:path";
 import { isRecord, type JsonRecord } from "../src/json.ts";
@@ -85,6 +90,11 @@ const BEFORE = "Satan speaks first.";
 const AFTER_HEAD = "Then Satan ";
 const AFTER_REST = "answers.";
 const AFTER = AFTER_HEAD + AFTER_REST;
+/**
+ * The draft each wire-field check submits: the steer and the follow-up checks send the
+ * same text, so what separates their frames is the mode, not the content.
+ */
+const WIRE_TEXT = "the same draft under either key";
 
 /** `what` did not happen in time. */
 const timeout = (what: string): SmokeFailure => new SmokeFailure(`timed out waiting for ${what}`);
@@ -442,21 +452,35 @@ const reattachElisp = (outFile: string): string => `
 (mlb-smoke-finish ${JSON.stringify(outFile)})
 `;
 
-/** Attach under a prefix argument, the picker answering CHOSEN, and save the transcript. */
+/** Attach under a prefix argument, the picker answering CHOSEN, and save the transcript.
+ * SL-013: the picker is topic-first, so the first prompt is the topic's and the second
+ * is the action on it; `choose a conversation' is what still lists the store. */
 const targetedElisp = (outFile: string): string => `
 (require 'cl-lib)
 (cl-letf (((symbol-function 'completing-read)
-           (lambda (_prompt collection &rest _)
-             ;; SL-010: each candidate is a whole line: id<TAB>topic<TAB>model.
-             (let ((line (cl-find-if
-                          (lambda (candidate)
-                            (equal (malebolge--candidate-id candidate)
-                                   ${JSON.stringify(String(CHOSEN))}))
-                          collection)))
-               (unless line
-                 (mlb-smoke-fail "the listing never offered the chosen id"
+           (lambda (prompt collection &rest _)
+             (cond
+              ((string-prefix-p "Topic: " prompt)
+               (unless (member "default" collection)
+                 (mlb-smoke-fail "the topic prompt never offered default"
                                  ${JSON.stringify(outFile)}))
-               line))))
+               "default")
+              ((string-prefix-p "Action on topic " prompt)
+               (unless (member "choose a conversation" collection)
+                 (mlb-smoke-fail "the action prompt never offered the listing"
+                                 ${JSON.stringify(outFile)}))
+               "choose a conversation")
+              (t
+               ;; SL-010: each candidate is a whole line: id<TAB>topic<TAB>model.
+               (let ((line (cl-find-if
+                            (lambda (candidate)
+                              (equal (malebolge--candidate-id candidate)
+                                     ${JSON.stringify(String(CHOSEN))}))
+                            collection)))
+                 (unless line
+                   (mlb-smoke-fail "the listing never offered the chosen id"
+                                   ${JSON.stringify(outFile)}))
+                 line))))))
   (malebolge-attach t))
 (unless (mlb-smoke-wait ${ANSWER_DONE})
   (mlb-smoke-fail "the chosen conversation's snapshot never arrived"
@@ -468,9 +492,10 @@ const targetedElisp = (outFile: string): string => `
 `;
 
 /**
- * Attach under a prefix argument, `new' at the conversation prompt and TOPIC at
- * the topic prompt, then save the transcript.  The topic prompt must be offered
- * the daemon's names: an Emacs that never asks fails here, not silently.
+ * Attach under a prefix argument, TOPIC at the topic prompt and `create a
+ * conversation' at the action prompt, then save the transcript.  The topic prompt
+ * must be offered the daemon's names: an Emacs that never asks fails here, not
+ * silently.
  */
 const newInTopicElisp = (outFile: string): string => `
 (require 'cl-lib)
@@ -482,10 +507,10 @@ const newInTopicElisp = (outFile: string): string => `
                      (mlb-smoke-fail "the topic prompt never offered the topic"
                                      ${JSON.stringify(outFile)}))
                    ${JSON.stringify(TOPIC)})
-               (unless (member "new" collection)
-                 (mlb-smoke-fail "the picker never offered new"
+               (unless (member "create a conversation" collection)
+                 (mlb-smoke-fail "the action prompt never offered creating one"
                                  ${JSON.stringify(outFile)}))
-               "new"))))
+               "create a conversation"))))
   (malebolge-attach t))
 (unless (mlb-smoke-wait ${ANSWER_DONE})
   (mlb-smoke-fail "the new conversation's snapshot never arrived"
@@ -598,6 +623,30 @@ ${framedHelpers(OVERALL_MS / 8)}
 `;
 
 /**
+ * 10-12: one draft submitted through a bound key in the draft buffer, attached from a
+ * buffer whose `default-directory' is `origin'.  `clear' presses the context command
+ * with a prefix argument first, so the submission carries a cleared selection rather
+ * than the origin's.  The fake admits the frame and the draft's clearing is what proves
+ * the frame got there: `kill-emacs' would end the client mid-write otherwise.
+ */
+const wireFieldsElisp = (outFile: string, origin: string, keys: string, clear: boolean): string => `
+${framedHelpers(OVERALL_MS / 8)}
+(setq default-directory ${JSON.stringify(origin)})
+(malebolge-attach)
+(unless (mlb-smoke-wait-text malebolge-buffer-name ${JSON.stringify(BEFORE)})
+  (mlb-smoke-fail "the framed snapshot never arrived" ${JSON.stringify(outFile)}))
+(with-current-buffer (get-buffer malebolge-draft-buffer-name)
+${clear ? `  (execute-kbd-macro (kbd "C-u C-c C-d"))` : ""}
+  (goto-char (point-max))
+  (insert ${JSON.stringify(WIRE_TEXT)})
+  (execute-kbd-macro (kbd ${JSON.stringify(keys)})))
+(unless (mlb-smoke-wait-draft-empty)
+  (mlb-smoke-fail "the draft was never cleared after the matching admission"
+                  ${JSON.stringify(outFile)}))
+(mlb-smoke-finish ${JSON.stringify(outFile)})
+`;
+
+/**
  * A legacy executable: it does not know `--emacs-v1', so it refuses it the way the
  * old binary did -- usage on stderr, exit 2, nothing on stdout -- and never opens a
  * socket.  It records the argv it was handed, so the check also proves that this
@@ -652,6 +701,37 @@ const equal = (actual: unknown, wanted: unknown, what: string): void => {
   if (JSON.stringify(actual) !== JSON.stringify(wanted)) {
     throw new SmokeFailure(
       `${what}: got ${JSON.stringify(actual)}, wanted ${JSON.stringify(wanted)}`,
+    );
+  }
+};
+
+/** What a wire assertion prints when it fails: the frame at fault, and the client's own words. */
+interface WireEvidence {
+  stderr: string;
+  transcript: string;
+}
+
+/**
+ * `frame`'s KEY, asserted present and WANTED.  Presence is part of the assertion: a
+ * cleared host context must cross as the key holding `null', never as a missing key, so
+ * a field that was never sent fails here as loudly as one that was sent wrong.
+ */
+const expectField = (
+  frame: JsonRecord,
+  key: string,
+  wanted: unknown,
+  what: string,
+  evidence: WireEvidence,
+): void => {
+  if (!Object.hasOwn(frame, key)) {
+    throw new SmokeFailure(
+      `${what}: no ${key} key crossed (frame: ${JSON.stringify(frame)}; stderr: ${evidence.stderr}; transcript: ${JSON.stringify(evidence.transcript)})`,
+    );
+  }
+  const actual = frame[key];
+  if (JSON.stringify(actual) !== JSON.stringify(wanted)) {
+    throw new SmokeFailure(
+      `${what}: got ${JSON.stringify(actual)}, wanted ${JSON.stringify(wanted)} (frame: ${JSON.stringify(frame)}; stderr: ${evidence.stderr}; transcript: ${JSON.stringify(evidence.transcript)})`,
     );
   }
 };
@@ -816,8 +896,9 @@ async function checkTerminal(dir: string): Promise<void> {
 }
 
 /**
- * 4: a prefix-argument attach lists the store, picks, and sends the chosen
- * target's argv.  The fake's list reply carries summaries, so the picker sees
+ * 4: a prefix-argument attach asks the topic, then the action, lists that topic
+ * conversations, picks one, and sends the chosen target argv.  The fake list
+ * reply carries summaries, so the picker sees
  * `id<TAB>topic<TAB>model` lines and must answer a whole one.  The argv is
  * `--conversation CHOSEN`, so the socket must see the attach frame naming it --
  * the argument reaching the client is what the picker got right, not the frame
@@ -843,7 +924,15 @@ async function checkTargetedAttach(dir: string): Promise<void> {
       0,
       `targeted emacs exit (stderr: ${emacs.stderr()}; transcript: ${JSON.stringify(transcript)})`,
     );
-    equal(framesOf(received.items, "list"), [{ type: "list" }], "the picker's listing frames");
+    equal(
+      framesOf(received.items, "list"),
+      // SL-013: topic-first, so the topic names come before that topic's conversations.
+      [
+        { type: "list", topics: true },
+        { type: "list", topic: "default" },
+      ],
+      "the topic names, then the conversation listing the action asked for",
+    );
     equal(
       framesOf(received.items, "attach"),
       // The client negotiates on every attachment, so the frame carries the grant it asks
@@ -888,8 +977,9 @@ async function checkNewInTopic(dir: string): Promise<void> {
     );
     equal(
       framesOf(received.items, "list"),
-      [{ type: "list" }, { type: "list", topics: true }],
-      "the store listing, then the topic names the prompt offered",
+      // SL-013: the topic prompt is the only listing a create needs.
+      [{ type: "list", topics: true }],
+      "the topic names the prompt offered",
     );
     equal(
       framesOf(received.items, "attach"),
@@ -1119,6 +1209,134 @@ async function checkExecutableSkew(dir: string): Promise<void> {
   }
 }
 
+/**
+ * 10: `C-c C-c' in the draft submits a steer.  Two things are new on the frame: the
+ * mode the key means, and the host context the attachment took from the invoking
+ * buffer's `default-directory' -- that directory string exactly as Emacs holds it, its
+ * trailing slash included, because the daemon compares paths and never guesses one.
+ */
+async function checkSteerFrame(dir: string): Promise<void> {
+  const origin = join(dir, "steer-origin");
+  await mkdir(origin, { recursive: true });
+  const received = recorder<unknown>();
+  const fake = await fakeDaemon(
+    join(dir, "steer-mode.sock"),
+    received,
+    { type: "attached", conversation: 1, capabilities: CAPABILITIES },
+    async (socket) => {
+      socket.write(encodeLine(snapshotOf([assistantEntry(BEFORE, "a-0")])));
+      await received.next(frameOf("input"));
+      socket.write(encodeLine(admissionOf(requestIdOf(received))));
+    },
+  );
+  const transcriptFile = join(dir, "steer-mode.txt");
+  const emacs = emacsSession(
+    fake.path,
+    wireFieldsElisp(transcriptFile, `${origin}/`, "C-c C-c", false),
+  );
+  try {
+    const code = await emacs.done;
+    const transcript = await readFile(transcriptFile, "utf8").catch(() => "");
+    const evidence: WireEvidence = { stderr: emacs.stderr(), transcript };
+    equal(
+      code,
+      0,
+      `steer-mode emacs exit (stderr: ${evidence.stderr}; transcript: ${JSON.stringify(transcript)})`,
+    );
+    const frame = inputFrameOf(received);
+    expectField(frame, "content", WIRE_TEXT, "the steer frame's content", evidence);
+    expectField(frame, "mode", "steer", "the steer frame's mode", evidence);
+    expectField(frame, "hostContext", `${origin}/`, "the steer frame's hostContext", evidence);
+  } finally {
+    emacs.kill();
+  }
+}
+
+/**
+ * 11: `C-c C-f' submits the same draft as a follow-up.  Only the mode differs from the
+ * steer's frame, so a client that sent steer for both keys, or dropped the context on
+ * the new path, fails here and not in check 10.
+ */
+async function checkFollowUpFrame(dir: string): Promise<void> {
+  const origin = join(dir, "follow-up-origin");
+  await mkdir(origin, { recursive: true });
+  const received = recorder<unknown>();
+  const fake = await fakeDaemon(
+    join(dir, "follow-up-mode.sock"),
+    received,
+    { type: "attached", conversation: 1, capabilities: CAPABILITIES },
+    async (socket) => {
+      socket.write(encodeLine(snapshotOf([assistantEntry(BEFORE, "a-0")])));
+      await received.next(frameOf("input"));
+      socket.write(encodeLine(admissionOf(requestIdOf(received))));
+    },
+  );
+  const transcriptFile = join(dir, "follow-up-mode.txt");
+  const emacs = emacsSession(
+    fake.path,
+    wireFieldsElisp(transcriptFile, `${origin}/`, "C-c C-f", false),
+  );
+  try {
+    const code = await emacs.done;
+    const transcript = await readFile(transcriptFile, "utf8").catch(() => "");
+    const evidence: WireEvidence = { stderr: emacs.stderr(), transcript };
+    equal(
+      code,
+      0,
+      `follow-up-mode emacs exit (stderr: ${evidence.stderr}; transcript: ${JSON.stringify(transcript)})`,
+    );
+    const frame = inputFrameOf(received);
+    expectField(frame, "content", WIRE_TEXT, "the follow-up frame's content", evidence);
+    expectField(frame, "mode", "followUp", "the follow-up frame's mode", evidence);
+    expectField(frame, "hostContext", `${origin}/`, "the follow-up frame's hostContext", evidence);
+  } finally {
+    emacs.kill();
+  }
+}
+
+/**
+ * 12: a context cleared through the context command's prefix argument crosses as JSON
+ * `null'.  The three-way encoding is the point: an omitted key tells the daemon this
+ * client supplies no context update, while `null' tells it the operator cleared one, so
+ * this check asserts the key is present *and* null rather than merely falsy.
+ */
+async function checkClearedContext(dir: string): Promise<void> {
+  const origin = join(dir, "cleared-origin");
+  await mkdir(origin, { recursive: true });
+  const received = recorder<unknown>();
+  const fake = await fakeDaemon(
+    join(dir, "cleared-context.sock"),
+    received,
+    { type: "attached", conversation: 1, capabilities: CAPABILITIES },
+    async (socket) => {
+      socket.write(encodeLine(snapshotOf([assistantEntry(BEFORE, "a-0")])));
+      await received.next(frameOf("input"));
+      socket.write(encodeLine(admissionOf(requestIdOf(received))));
+    },
+  );
+  const transcriptFile = join(dir, "cleared-context.txt");
+  const emacs = emacsSession(
+    fake.path,
+    wireFieldsElisp(transcriptFile, `${origin}/`, "C-c C-c", true),
+  );
+  try {
+    const code = await emacs.done;
+    const transcript = await readFile(transcriptFile, "utf8").catch(() => "");
+    const evidence: WireEvidence = { stderr: emacs.stderr(), transcript };
+    equal(
+      code,
+      0,
+      `cleared-context emacs exit (stderr: ${evidence.stderr}; transcript: ${JSON.stringify(transcript)})`,
+    );
+    const frame = inputFrameOf(received);
+    expectField(frame, "content", WIRE_TEXT, "the cleared frame's content", evidence);
+    expectField(frame, "mode", "steer", "the cleared frame's mode", evidence);
+    expectField(frame, "hostContext", null, "the cleared context on the wire", evidence);
+  } finally {
+    emacs.kill();
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Entry point.
 // ---------------------------------------------------------------------------
@@ -1138,6 +1356,9 @@ async function run(): Promise<void> {
       ["the draft clears only on the matching admission", checkAdmissionClearsDraft],
       ["a queue frame fills the queue view", checkQueueView],
       ["an executable without --emacs-v1 is reported", checkExecutableSkew],
+      ["a steer frame carries its mode and the origin's context", checkSteerFrame],
+      ["a follow-up frame carries its mode and that context", checkFollowUpFrame],
+      ["a cleared host context crosses as null", checkClearedContext],
     ];
     for (const [name, check] of checks) {
       await within(check(dir), OVERALL_MS, name);
@@ -1150,9 +1371,9 @@ async function run(): Promise<void> {
 }
 
 try {
-  // Nine checks, each Emacs session bounded on its own: the whole run needs
+  // Twelve checks, each Emacs session bounded on its own: the whole run needs
   // room for all of them, not just one.
-  await within(run(), OVERALL_MS * 6, "the smoke check");
+  await within(run(), OVERALL_MS * 8, "the smoke check");
   for (const server of servers) {
     await server.close().catch(() => undefined);
   }

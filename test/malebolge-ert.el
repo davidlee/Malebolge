@@ -17,28 +17,39 @@
 ;;   and creates the companion draft buffer `malebolge-draft-buffer-name'
 ;;   ("*malebolge-draft*") in `malebolge-draft-mode' (derived from
 ;;   `text-mode').
-;; - Draft bindings: C-c C-c `malebolge-submit', C-c C-a `malebolge-abort',
-;;   C-c C-m `malebolge-compact' (optional instructions via `read-string'),
-;;   C-c C-o `malebolge-orient', C-c C-q `malebolge-quit', C-c C-h `malebolge-help'.
-;; - Transcript bindings: the same six controls plus C-c C-e
-;;   `malebolge-draft' (show/focus the draft); `RET' focuses the draft.
+;; - Draft bindings: C-c C-c `malebolge-submit' (a steer), C-c C-f
+;;   `malebolge-follow-up', C-c C-d `malebolge-set-context' (a prefix argument
+;;   clears it), C-c C-a `malebolge-abort', C-c C-m `malebolge-compact'
+;;   (optional instructions via `read-string'), C-c C-o `malebolge-orient',
+;;   C-c C-q `malebolge-quit', C-c C-h `malebolge-help'.
+;; - Transcript bindings: the same eight plus C-c C-e `malebolge-draft'
+;;   (show/focus the draft); `RET' focuses the draft.  The draft does not bind
+;;   C-c C-e, and each mode's header names exactly what it binds.
 ;; - Frames are newline-terminated JSON written with `process-send-string':
-;;   {"type":"input","content":...}, {"type":"abort"}, {"type":"compact",
-;;   "instructions":...}, {"type":"orient"}, {"type":"quit"}.
+;;   {"type":"input","content":...,"mode":...,"hostContext":...},
+;;   {"type":"abort"}, {"type":"compact",
+;;   "instructions":...}, {"type":"orient"}, {"type":"quit"}.  An input's
+;;   `mode' is always `steer' or `followUp'; `hostContext' is a path string,
+;;   or JSON null for a cleared context, and is omitted when there is none.
 ;; - Faces `malebolge-tool-face' (transcript lines starting "[tool] ") and
 ;;   `malebolge-status-face' (lines starting "[status] ").
 ;; - `header-line-format' is non-nil in both buffers.
 ;;
-;; ASSUMED API (SL-002 PHASE-03; the target picker):
+;; ASSUMED API (SL-013 PHASE-06; the topic-first chooser):
 ;;
-;; - `malebolge-attach' with a prefix argument lists the store, prompts over
-;;   the ids, refuses a switch while the draft holds text, detaches, then
-;;   attaches; the chosen target becomes argv before "--emacs-v1".
-;; - Choosing `new' there asks `Topic: ' over the `--topics' names, default
-;;   `default': `default' attaches `--new --emacs', a name `--topic NAME
-;;   --new --emacs', carried as a `(new . TOPIC)' target.
-;; - `malebolge--attach-arguments' turns a target (nil, "new", `(new . TOPIC)',
-;;   or an id string) into the extra argv.
+;; - `malebolge-attach' with a prefix argument asks for a topic first, over the
+;;   `--topics' names annotated with their model and toolset, plus one create
+;;   action; then one action prompt offers open latest, choose conversation,
+;;   create conversation, edit model and edit toolset.  The reserved `default'
+;;   offers conversation actions only.
+;; - Targets: nil for root, `new', a conversation id, `(new . TOPIC)' for a new
+;;   conversation in TOPIC, and `(latest . TOPIC)' for that topic's latest.
+;;   `malebolge--attach-arguments' turns each into argv before `--emacs-v1'.
+;; - `malebolge--topics' parses each `--topics' row once into a plist of
+;;   `:name', `:directory', `:toolset' and `:model'; `malebolge--topic-names'
+;;   reads that parse.  A create sends exactly one `--set-topic' call; an edit
+;;   sends one field plus its clear flag and leaves the others absent.
+;; - `malebolge-set-topic-model' is a thin wrapper over the edit-model action.
 ;; - `malebolge--client' is the one client seam: `(malebolge--client ARGS)' runs
 ;;   `malebolge-attach-command' plus ARGS and returns a plist
 ;;   (:stdout TEXT :stderr TEXT); it signals a verb-neutral `user-error'
@@ -54,6 +65,10 @@
 ;; - `malebolge--await-exit' waits boundedly for the client to go, then
 ;;   deletes it.  `malebolge--detach-timeout' bounds the wait, and
 ;;   `malebolge--list-timeout' bounds every client call.
+;; - A new attachment's host context comes from the invoking buffer's
+;;   `default-directory' when it is an absolute, existing, local directory; a
+;;   remote or missing one starts `absent'.  `malebolge-set-context' changes it
+;;   and a prefix argument clears it, and the draft header reads it live.
 
 ;;; Code:
 
@@ -97,17 +112,20 @@
 (defun malebolge-test--make-fake (&optional keep-capture)
   "Create the fake attach process, copying stdin into the capture file.
 With KEEP-CAPTURE the existing capture file is reused, so a switch's
-old and new processes are read from one place."
+old and new processes are read from one place.  The child runs locally
+even when the buffer's `default-directory' is remote, as a host-context
+test may leave it."
   (unless (and keep-capture malebolge-test--capture-file)
     (setq malebolge-test--capture-file
           (make-temp-file "malebolge-ert-" nil ".stdin")))
-  (make-process
-   :name "malebolge-test-fake"
-   :buffer (current-buffer)
-   :filter #'comint-output-filter
-   :noquery t
-   :connection-type 'pipe
-   :command (list "sh" "-c" "cat > \"$0\"" malebolge-test--capture-file)))
+  (let ((default-directory temporary-file-directory))
+    (make-process
+     :name "malebolge-test-fake"
+     :buffer (current-buffer)
+     :filter #'comint-output-filter
+     :noquery t
+     :connection-type 'pipe
+     :command (list "sh" "-c" "cat > \"$0\"" malebolge-test--capture-file))))
 
 (defconst malebolge-test--hello
   "{\"type\":\"hello\",\"mode\":\"emacs-v1\",\"protocol\":\"sl013-v1\"}"
@@ -236,9 +254,10 @@ created by `malebolge-attach' against the fake process."
       (should (equal text (malebolge-test--draft-text))))))
 
 (ert-deftest malebolge-transcript-refuses-comint-eof-and-signal-keys ()
-  "C-d, C-c C-d, C-c C-z and C-c C-\\\\ signal and write nothing."
+  "C-d, C-c C-z and C-c C-\\\\ signal and write nothing.
+`C-c C-d' is no longer one of them: it chooses the host context now."
   (malebolge-test--with-session
-    (dolist (key (list (kbd "C-d") (kbd "C-c C-d") (kbd "C-c C-z") (kbd "C-c C-\\")))
+    (dolist (key (list (kbd "C-d") (kbd "C-c C-z") (kbd "C-c C-\\")))
       (with-current-buffer transcript
         (goto-char (point-max))
         (let ((binding (key-binding key)))
@@ -365,12 +384,18 @@ created by `malebolge-attach' against the fake process."
 ;;; EX-3: buffer-local bindings
 
 (ert-deftest malebolge-key-bindings-are-mode-local ()
-  "Both mode maps bind the documented controls, without touching comint."
+  "Both mode maps bind the documented controls, without touching comint.
+Steer, follow-up and the host-context command are in both; C-c C-e is the
+transcript's alone."
   (malebolge-test--with-session
     (dolist (buf (list draft transcript))
       (with-current-buffer buf
         (should (eq (lookup-key (current-local-map) (kbd "C-c C-c"))
                     'malebolge-submit))
+        (should (eq (lookup-key (current-local-map) (kbd "C-c C-f"))
+                    'malebolge-follow-up))
+        (should (eq (lookup-key (current-local-map) (kbd "C-c C-d"))
+                    'malebolge-set-context))
         (should (eq (lookup-key (current-local-map) (kbd "C-c C-a"))
                     'malebolge-abort))
         (should (eq (lookup-key (current-local-map) (kbd "C-c C-m"))
@@ -386,6 +411,9 @@ created by `malebolge-attach' against the fake process."
                   'malebolge-draft))
       (should (eq (lookup-key (current-local-map) (kbd "RET"))
                   'malebolge-draft)))
+    (with-current-buffer draft
+      (should-not (eq (lookup-key (current-local-map) (kbd "C-c C-e"))
+                      'malebolge-draft)))
     (should-not (eq (lookup-key comint-mode-map (kbd "C-c C-c"))
                     'malebolge-submit))))
 
@@ -400,25 +428,33 @@ created by `malebolge-attach' against the fake process."
       (setq start (match-end 0)))
     keys))
 
+(defun malebolge-test--header-line ()
+  "The header line this buffer's `header-line-format' resolves to.
+`format-mode-line' answers \"\" under `--batch', so the symbol and the
+`:eval' form are resolved here instead."
+  (let ((format header-line-format))
+    (cond ((stringp format) format)
+          ((symbolp format) (symbol-value format))
+          ((and (consp format) (eq (car format) :eval))
+           (eval (nth 1 format) t))
+          (t (format-mode-line format)))))
+
 (ert-deftest malebolge-header-lines-and-help ()
-  "Both buffers show a one-line header naming their C-c controls; help names submit."
+  "Each buffer's header names exactly the C-c controls that buffer binds."
   (malebolge-test--with-session
     (dolist (buf (list draft transcript))
       (with-current-buffer buf
-        ;; `format-mode-line' answers "" under --batch: resolve the symbol here.
-        (let* ((line (if (symbolp header-line-format)
-                         (symbol-value header-line-format)
-                       header-line-format))
-               (named (malebolge-test--named-keys line)))
-          ;; One line: a header line shows a newline as ^J.
-          (should-not (string-match-p "\n" line))
-          ;; Every malebolge control the buffer binds under C-c is named.
-          (map-keymap
-           (lambda (k command)
-             (when (and (symbolp command)
-                        (string-prefix-p "malebolge-" (symbol-name command)))
-               (should (member (vector ?\C-c k) named))))
-           (lookup-key (current-local-map) (kbd "C-c"))))))
+        (let ((line (malebolge-test--header-line)))
+          (let ((named (malebolge-test--named-keys line)))
+            ;; One line: a header line shows a newline as ^J.
+            (should-not (string-match-p "\n" line))
+            ;; Every malebolge control the buffer binds under C-c is named.
+            (map-keymap
+             (lambda (k command)
+               (when (and (symbolp command)
+                          (string-prefix-p "malebolge-" (symbol-name command)))
+                 (should (member (vector ?\C-c k) named))))
+             (lookup-key (current-local-map) (kbd "C-c")))))))
     (let ((help (with-current-buffer draft
                   (cl-letf (((symbol-function 'display-buffer)
                              (lambda (buf &rest _) buf))
@@ -433,6 +469,45 @@ created by `malebolge-attach' against the fake process."
                       (setq buffer-read-only nil)
                       text)))))
       (should (string-match-p "C-c C-c" help))
+      (kill-buffer (help-buffer)))))
+
+(ert-deftest malebolge-draft-header-omits-the-transcript-only-key ()
+  "The draft header never advertises C-c C-e, which only the transcript binds.
+Both headers advertise steer, follow-up and the host-context key."
+  (malebolge-test--with-session
+    (with-current-buffer draft
+      (let ((line (malebolge-test--header-line)))
+        (should (string-match-p "C-c C-c steer" line))
+        (should (string-match-p "C-c C-f follow-up" line))
+        (should (string-match-p "C-c C-d context" line))
+        (should-not (string-match-p "C-c C-e" line))))
+    (with-current-buffer transcript
+      (let ((line (malebolge-test--header-line)))
+        (should (string-match-p "C-c C-c steer" line))
+        (should (string-match-p "C-c C-f follow-up" line))
+        (should (string-match-p "C-c C-d context" line))
+        (should (string-match-p "C-c C-e draft" line))))))
+
+(ert-deftest malebolge-help-names-both-delivery-modes-and-the-context-key ()
+  "Help agrees with the headers: steer, follow-up and the context command.
+It also says C-c C-e is the transcript's way back to the draft."
+  (malebolge-test--with-session
+    (with-current-buffer draft
+      (cl-letf (((symbol-function 'display-buffer)
+                 (lambda (buf &rest _) buf))
+                ((symbol-function 'message) #'ignore)
+                ((symbol-function 'temp-buffer-window-show)
+                 (lambda (_buf &rest _) (selected-window))))
+        (call-interactively #'malebolge-help))
+      (with-current-buffer (help-buffer)
+        (let ((text (buffer-string)))
+          (setq buffer-read-only nil)
+          (should (string-match-p "C-c C-c" text))
+          (should (string-match-p "C-c C-f" text))
+          (should (string-match-p "steer" text))
+          (should (string-match-p "follow-up" text))
+          (should (string-match-p "C-c C-d" text))
+          (should (string-match-p "C-c C-e" text))))
       (kill-buffer (help-buffer)))))
 
 (ert-deftest malebolge-draft-survives-process-exit ()
@@ -750,8 +825,7 @@ Each offer is a plist of :prompt, :collection, :require-match and :default.")
 
 (defvar malebolge-test--topics-listing
   '(:stdout "default\t\t\t\nwork\t/tmp/work\t\t\n" :stderr "")
-  "The `--topics' reply `malebolge-test--with-target-choice' stubs.
-`default' comes first, as the daemon prints it.")
+  "A `--topics' reply: `default' first, as the daemon prints it.")
 
 (defun malebolge-test--offer (prefix)
   "The recorded prompt offer whose prompt starts with PREFIX, or nil."
@@ -783,11 +857,12 @@ is an error, so a test fails loudly rather than inventing a reply."
     (cdr entry)))
 
 (defmacro malebolge-test--with-prompts (answer &rest body)
-  "Run BODY with `completing-read', `message' and `redisplay' stubbed.
+  "Run BODY with `completing-read', `read-string' and `message' stubbed.
 ANSWER is what every prompt answers: a string, a function of the prompt
 and the collection, or an alist of prompt prefixes to either.  BODY reads
 the offers from `malebolge-test--prompts' (see `malebolge-test--offer')
-and the messages from `malebolge-test--messages'."
+and the messages from `malebolge-test--messages'.  Each offer also
+records `:extra', the `completion-extra-properties' in force."
   (declare (indent 1) (debug t))
   `(let ((malebolge-test--offered nil)
          (malebolge-test--messages nil)
@@ -797,10 +872,17 @@ and the messages from `malebolge-test--messages'."
                 (lambda (prompt collection &optional _predicate require-match
                                 _initial _hist default &rest _)
                   (push (list :prompt prompt :collection collection
-                              :require-match require-match :default default)
+                              :require-match require-match :default default
+                              :extra completion-extra-properties)
                         malebolge-test--prompts)
                   (setq malebolge-test--offered collection)
                   (malebolge-test--answer-prompt prompt collection answer)))
+               ((symbol-function 'read-string)
+                (lambda (prompt &optional _initial _history _default &rest _)
+                  (push (list :prompt prompt :collection nil
+                              :require-match nil :default nil :extra nil)
+                        malebolge-test--prompts)
+                  (malebolge-test--answer-prompt prompt nil answer)))
                ((symbol-function 'message)
                 (lambda (string &rest args)
                   (push (apply #'format-message string args)
@@ -819,19 +901,6 @@ and each message from `malebolge-test--messages'."
      (cl-letf (((symbol-function 'malebolge--client)
                 (lambda (args) (malebolge-test--answer-client args answers))))
        (malebolge-test--with-prompts ,answer ,@body))))
-
-(defmacro malebolge-test--with-target-choice (listing answer &rest body)
-  "Run BODY with `malebolge--client' stubbed and the prompt answering ANSWER.
-LISTING is the plist `--list' answers with; `--topics' answers with
-`malebolge-test--topics-listing'.  BODY reads the calls from
-`malebolge-test--client-calls', the offers from `malebolge-test--offer'
-and the messages from `malebolge-test--messages'."
-  (declare (indent 2) (debug t))
-  `(malebolge-test--with-client-choice
-       (list (cons '("--list") ,listing)
-             (cons '("--topics") malebolge-test--topics-listing))
-       ,answer
-     ,@body))
 
 (defmacro malebolge-test--with-fast-detach (&rest body)
   "Run BODY with the detach wait too short to notice, but still bounded."
@@ -853,13 +922,15 @@ and the messages from `malebolge-test--messages'."
 ;;; The argv a target names
 
 (ert-deftest malebolge-attach-arguments-name-each-target ()
-  "Root, `new', a topic and an id each shape the client's arguments.
-The chosen target reaches the command as --conversation N, before --emacs;
-a `(new . TOPIC)' target names the topic before it asks for a new one."
+  "Root, `new', a topic's latest and a new conversation each shape argv.
+The target reaches the command before --emacs-v1; `(latest . TOPIC)' names
+the topic without --new, and `(new . TOPIC)' names it with --new."
   (should (equal '("--emacs-v1") (malebolge--attach-arguments nil)))
   (should (equal '("--new" "--emacs-v1") (malebolge--attach-arguments "new")))
   (should (equal '("--topic" "work" "--new" "--emacs-v1")
                  (malebolge--attach-arguments '(new . "work"))))
+  (should (equal '("--topic" "work" "--emacs-v1")
+                 (malebolge--attach-arguments '(latest . "work"))))
   (should (equal '("--conversation" "7" "--emacs-v1")
                  (malebolge--attach-arguments "7"))))
 
@@ -868,6 +939,8 @@ a `(new . TOPIC)' target names the topic before it asks for a new one."
   (should (equal "a new conversation" (malebolge--target-label "new")))
   (should (equal "a new conversation in work"
                  (malebolge--target-label '(new . "work"))))
+  (should (equal "the latest conversation in work"
+                 (malebolge--target-label '(latest . "work"))))
   (should (equal "conversation 7" (malebolge--target-label "7"))))
 
 ;;; Candidates come from stdout only
@@ -906,45 +979,160 @@ An empty mark is malformed, and so is a three-field line with no id."
   (should-not (malebolge--candidate-id " 7\tdefault\tm"))
   (should-not (malebolge--candidate-id "14\tdefault\tm\t")))
 
-;;; The listing's stderr is a message, not a candidate
+;;; The topic-first chooser
 
-(ert-deftest malebolge-prompt-offers-the-stdout-ids-and-messages-stderr ()
-  "The truncation prose is a message; the candidates are stdout's ids plus new."
+(defun malebolge-test--topic-replies (&rest extra)
+  "The client replies a topic-first chooser needs, plus EXTRA pairs.
+`--topics' holds the reserved `default' and a `work' topic with a
+directory, toolset and model."
+  (append
+   (list (cons '("--topics")
+               '(:stdout "default\t\t\t\nwork\t/tmp/work\tmail\tfaux/faux-2\n"
+                 :stderr "")))
+   extra))
+
+(defun malebolge-test--chooser-answers (action &optional conversation)
+  "The prompt answers that choose `work' and then ACTION.
+CONVERSATION is the line the conversation prompt answers with."
+  (append (list (cons "Topic: " "work")
+                (cons "Action on topic work: " action))
+          (when conversation
+            (list (cons "Conversation in work: " conversation)))))
+
+(ert-deftest malebolge-the-topic-prompt-comes-first-and-offers-one-create-action ()
+  "The first prompt is the topic, over the plain names plus the create label.
+No conversation listing is asked until an action chooses one."
   (malebolge-test--with-session
-    (malebolge-test--with-target-choice
-        '(:stdout "9\twork\tfaux/faux-1\n7\tdefault\tfaux/faux-1\n"
-          :stderr "the listing was truncated: older conversations are not shown\n")
-        "7\tdefault\tfaux/faux-1"
+    (malebolge-test--with-client-choice
+        (malebolge-test--topic-replies)
+        (malebolge-test--chooser-answers "open the latest conversation")
       (malebolge-test--with-fast-detach
         (malebolge-test--started-args (lambda () (malebolge-attach '(4)))))
-      (should (equal '("9\twork\tfaux/faux-1" "7\tdefault\tfaux/faux-1" "new")
-                     malebolge-test--offered))
-      (should (cl-some (lambda (message) (string-match-p "truncated" message))
-                       malebolge-test--messages)))))
+      (let ((topic-ask (malebolge-test--offer "Topic: ")))
+        (should topic-ask)
+        (should (equal '("default" "work" "+ create a topic")
+                       (plist-get topic-ask :collection))))
+      (should (string-prefix-p
+               "Topic: "
+               (plist-get (car (last malebolge-test--prompts)) :prompt)))
+      (should (malebolge-test--offer "Action on topic work: "))
+      (should-not (cl-some (lambda (args) (member "--list" args))
+                           malebolge-test--client-calls)))))
 
-;;; The fixed order: list, prompt, draft check, detach, attach
-
-(ert-deftest malebolge-prefix-argument-refuses-a-draft-bearing-switch-before-detaching ()
-  "A non-empty draft refuses a draft-bearing switch before detaching.
-The client stays attached and the draft survives untouched."
+(ert-deftest malebolge-a-chosen-conversation-lists-that-topic-and-messages-stderr ()
+  "Choose conversation asks --list --topic NAME and offers stdout's ids.
+The truncation prose is a message; the target is the chosen line's id."
   (malebolge-test--with-session
-    (malebolge-test--with-target-choice
-        '(:stdout "9\twork\tfaux/faux-1\n7\tdefault\tfaux/faux-1\n" :stderr "")
-        "7\tdefault\tfaux/faux-1"
+    (malebolge-test--with-client-choice
+        (malebolge-test--topic-replies
+         (cons '("--list" "--topic" "work")
+               '(:stdout "9\twork\tfaux/faux-1\n7\twork\tfaux/faux-1\n"
+                 :stderr "the listing was truncated: older conversations are not shown\n")))
+        (malebolge-test--chooser-answers "choose a conversation"
+                                         "7\twork\tfaux/faux-1")
+      (let ((started (malebolge-test--with-fast-detach
+                       (malebolge-test--started-args
+                        (lambda () (malebolge-attach '(4)))))))
+        (should (equal '("9\twork\tfaux/faux-1" "7\twork\tfaux/faux-1")
+                       (plist-get (malebolge-test--offer "Conversation in work: ")
+                                  :collection)))
+        (should (cl-some (lambda (message) (string-match-p "truncated" message))
+                         malebolge-test--messages))
+        (should (equal '("--conversation" "7" "--emacs-v1") started))))))
+
+(ert-deftest malebolge-opening-the-latest-conversation-asks-only-the-topic ()
+  "Open latest lists nothing: --topic NAME attaches that topic's latest."
+  (malebolge-test--with-session
+    (malebolge-test--with-client-choice
+        (malebolge-test--topic-replies)
+        (malebolge-test--chooser-answers "open the latest conversation")
+      (let ((started (malebolge-test--with-fast-detach
+                       (malebolge-test--started-args
+                        (lambda () (malebolge-attach '(4)))))))
+        (should (equal '("--topic" "work" "--emacs-v1") started))
+        (should-not (cl-some (lambda (args) (member "--list" args))
+                             malebolge-test--client-calls))))))
+
+(ert-deftest malebolge-creating-a-conversation-in-a-topic-names-it-in-argv ()
+  "Create conversation sends --topic NAME --new through the one argv builder."
+  (malebolge-test--with-session
+    (malebolge-test--with-client-choice
+        (malebolge-test--topic-replies)
+        (malebolge-test--chooser-answers "create a conversation")
+      (let ((started (malebolge-test--with-fast-detach
+                       (malebolge-test--started-args
+                        (lambda () (malebolge-attach '(4)))))))
+        (should (equal '("--topic" "work" "--new" "--emacs-v1") started))))))
+
+(ert-deftest malebolge-the-reserved-topic-offers-conversation-actions-only ()
+  "`default' offers no topic write, and a conversation created under it names it."
+  (malebolge-test--with-session
+    (malebolge-test--with-client-choice
+        (malebolge-test--topic-replies)
+        '(("Topic: " . "default")
+          ("Action on topic default: " . "create a conversation"))
+      (let ((started (malebolge-test--with-fast-detach
+                       (malebolge-test--started-args
+                        (lambda () (malebolge-attach '(4)))))))
+        (should (equal '("open the latest conversation" "choose a conversation"
+                         "create a conversation")
+                       (plist-get (malebolge-test--offer
+                                   "Action on topic default: ")
+                                  :collection)))
+        (should (equal '("--topic" "default" "--new" "--emacs-v1") started))))))
+
+(ert-deftest malebolge-picker-attaches-to-a-marked-id ()
+  "The picker attaches to a marked id: a marked line is offered whole and
+the client starts with the bare id it names."
+  (malebolge-test--with-session
+    (malebolge-test--with-client-choice
+        (malebolge-test--topic-replies
+         (cons '("--list" "--topic" "work")
+               (list :stdout
+                     (concat "14\twork\t\tforked from 12\n"
+                             "13\twork\tfaux/faux-1\tfork of 12\n"
+                             "12\twork\tfaux/faux-1\n")
+                     :stderr "")))
+        (malebolge-test--chooser-answers "choose a conversation"
+                                         "14\twork\t\tforked from 12")
+      (let ((started (malebolge-test--with-fast-detach
+                       (malebolge-test--started-args
+                        (lambda () (malebolge-attach '(4)))))))
+        (should (equal '("14\twork\t\tforked from 12"
+                         "13\twork\tfaux/faux-1\tfork of 12"
+                         "12\twork\tfaux/faux-1")
+                       malebolge-test--offered))
+        (should (equal '("--conversation" "14" "--emacs-v1") started))))))
+
+;;; The fixed order: topic, action, draft check, detach, attach
+
+(ert-deftest malebolge-a-refused-switch-keeps-the-attachment-and-context ()
+  "A non-empty draft refuses the switch before detaching.
+The attachment, its host context and the draft all survive untouched, and
+nothing is sent."
+  (malebolge-test--with-session
+    (malebolge--set-state :context "/tmp/prior-project/")
+    (malebolge-test--with-client-choice
+        (malebolge-test--topic-replies)
+        (malebolge-test--chooser-answers "open the latest conversation")
       (malebolge-test--insert-draft "unsent words")
       (malebolge-test--with-fast-detach
         (should-error (malebolge-attach '(4)) :type 'user-error))
       (malebolge-test--wait)
       (should-not (malebolge-test--frames))
       (should (process-live-p (get-buffer-process transcript)))
-      (should (equal "unsent words" (malebolge-test--draft-text))))))
+      (should (equal "unsent words" (malebolge-test--draft-text)))
+      (should (equal "/tmp/prior-project/" (malebolge--state :context))))))
 
-(ert-deftest malebolge-switch-detaches-then-attaches-with-the-chosen-target-as-argv ()
+(ert-deftest malebolge-a-switch-detaches-then-attaches-with-the-chosen-target-as-argv ()
   "The switch sends the quit frame, then starts the client with --conversation N."
   (malebolge-test--with-session
-    (malebolge-test--with-target-choice
-        '(:stdout "9\twork\tfaux/faux-1\n7\tdefault\tfaux/faux-1\n" :stderr "")
-        "7\tdefault\tfaux/faux-1"
+    (malebolge-test--with-client-choice
+        (malebolge-test--topic-replies
+         (cons '("--list" "--topic" "work")
+               '(:stdout "9\twork\tfaux/faux-1\n7\twork\tfaux/faux-1\n" :stderr "")))
+        (malebolge-test--chooser-answers "choose a conversation"
+                                         "7\twork\tfaux/faux-1")
       (let (quit-before-attach started)
         (malebolge-test--with-fast-detach
           (cl-letf (((symbol-function 'malebolge--start-client)
@@ -957,67 +1145,12 @@ The client stays attached and the draft survives untouched."
         (should (equal '("--conversation" "7" "--emacs-v1") started))
         (should (string-match-p "\"quit\"" (or quit-before-attach "")))))))
 
-(ert-deftest malebolge-prefix-argument-asks-for-a-topic-when-creating-a-conversation ()
-  "Choosing `new' asks for a topic over the daemon's names, `default' first.
-A name builds --topic NAME --new --emacs-v1 through the one argv builder."
-  (malebolge-test--with-session
-    (malebolge-test--with-target-choice
-        '(:stdout "9\twork\tfaux/faux-1\n" :stderr "")
-        '(("Conversation" . "new") ("Topic: " . "work"))
-      (let ((started (malebolge-test--with-fast-detach
-                       (malebolge-test--started-args
-                        (lambda () (malebolge-attach '(4)))))))
-        (should (equal '("9\twork\tfaux/faux-1" "new")
-                       (plist-get (malebolge-test--offer "Conversation")
-                                  :collection)))
-        (let ((topic-ask (malebolge-test--offer "Topic: ")))
-          (should topic-ask)
-          (should (equal '("default" "work")
-                         (plist-get topic-ask :collection)))
-          (should (eq t (plist-get topic-ask :require-match)))
-          (should (equal "default" (plist-get topic-ask :default))))
-        (should (equal '("--topic" "work" "--new" "--emacs-v1") started))))))
-
-(ert-deftest malebolge-prefix-argument-keeps-plain-new-for-the-default-topic ()
-  "Choosing `new' and then `default' attaches exactly as it did before.
-The topic prompt is still asked, and `default' adds no argv."
-  (malebolge-test--with-session
-    (malebolge-test--with-target-choice
-        '(:stdout "9\twork\tfaux/faux-1\n" :stderr "")
-        '(("Conversation" . "new") ("Topic: " . "default"))
-      (let ((started (malebolge-test--with-fast-detach
-                       (malebolge-test--started-args
-                        (lambda () (malebolge-attach '(4)))))))
-        (should (malebolge-test--offer "Topic: "))
-        (should (equal '("--new" "--emacs-v1") started))))))
-
-(ert-deftest malebolge-picker-attaches-to-a-marked-id ()
-  "The picker attaches to a marked id: a marked line is offered whole and
-the client starts with the bare id it names."
-  (malebolge-test--with-session
-    (malebolge-test--with-target-choice
-        (list :stdout
-              (concat "14\twork\t\tforked from 12\n"
-                      "13\tdefault\tfaux/faux-1\tfork of 12\n"
-                      "12\twork\tfaux/faux-1\n")
-              :stderr "")
-        "14\twork\t\tforked from 12"
-      (let ((started (malebolge-test--with-fast-detach
-                       (malebolge-test--started-args
-                        (lambda () (malebolge-attach '(4)))))))
-        (should (equal '("14\twork\t\tforked from 12"
-                         "13\tdefault\tfaux/faux-1\tfork of 12"
-                         "12\twork\tfaux/faux-1"
-                         "new")
-                       malebolge-test--offered))
-        (should (equal '("--conversation" "14" "--emacs-v1") started))))))
-
-(ert-deftest malebolge-switch-leaves-the-transcript-empty-when-the-second-attach-fails ()
+(ert-deftest malebolge-a-switch-leaves-the-transcript-empty-when-the-second-attach-fails ()
   "A failed second attach reports and leaves the transcript empty, never root."
   (malebolge-test--with-session
-    (malebolge-test--with-target-choice
-        '(:stdout "9\twork\tfaux/faux-1\n7\tdefault\tfaux/faux-1\n" :stderr "")
-        "7\tdefault\tfaux/faux-1"
+    (malebolge-test--with-client-choice
+        (malebolge-test--topic-replies)
+        (malebolge-test--chooser-answers "open the latest conversation")
       (malebolge-test--feed "old conversation\n")
       (malebolge-test--with-fast-detach
         (cl-letf (((symbol-function 'malebolge--start-client)
@@ -1029,9 +1162,9 @@ the client starts with the bare id it names."
       (should (equal "" (with-current-buffer transcript (buffer-string))))
       (should-not (process-live-p (get-buffer-process transcript))))))
 
-(ert-deftest malebolge-prefix-argument-aborts-the-attach-when-the-listing-fails ()
-  "A `--list' that exits non-zero aborts the attach when the listing fails.
-The client's own message is signalled, nothing is detached, and nothing is
+(ert-deftest malebolge-a-failed-topics-call-aborts-the-attach-before-any-prompt ()
+  "A `--topics' that exits non-zero aborts the attach.
+The client's own message is signalled, nothing is prompted, detached or
 attached."
   (malebolge-test--with-session
     (let ((prompted nil))
@@ -1039,14 +1172,14 @@ attached."
         (cl-letf (((symbol-function 'malebolge--client)
                    (lambda (_args)
                      (signal 'user-error
-                             '("malebolge: malebolge-attach --list failed: \
-the daemon predates list"))))
+                             '("malebolge: malebolge-attach --topics failed: \
+the daemon predates topics"))))
                   ((symbol-function 'completing-read)
-                   (lambda (&rest _) (setq prompted t) "7"))
+                   (lambda (&rest _) (setq prompted t) "work"))
                   ((symbol-function 'message) #'ignore)
                   ((symbol-function 'redisplay) #'ignore))
           (let ((failure (should-error (malebolge-attach '(4)) :type 'user-error)))
-            (should (string-match-p "predates list"
+            (should (string-match-p "predates topics"
                                     (error-message-string failure))))))
       (malebolge-test--wait)
       (should-not prompted)
@@ -1089,9 +1222,9 @@ window whose point is at the process mark, so the switch sets each window point.
           (set-window-start w2 (point-min)))
         (select-window draft-window)
         (malebolge-test--redisplay)
-        (malebolge-test--with-target-choice
-            '(:stdout "9\tdefault\tfaux/faux-1\n" :stderr "")
-            "9\tdefault\tfaux/faux-1"
+        (malebolge-test--with-client-choice
+            (malebolge-test--topic-replies)
+            (malebolge-test--chooser-answers "open the latest conversation")
           (malebolge-test--with-fast-detach
             (malebolge-test--started-args (lambda () (malebolge-attach '(4)))))
           (malebolge-test--feed-lines 200)
@@ -1598,7 +1731,10 @@ is never applied: no transcript line is the text the record carried."
     (should (equal "hello" (malebolge-test--draft-text)))))
 
 (ert-deftest malebolge-request-id-is-nonce-and-payload-digest ()
-  "The id is 32 hex digits, a period, and the payload's SHA-256."
+  "The id is 32 hex digits, a period, and the payload's SHA-256.
+The vectors pin the encoding: absent and null differ, and a path is
+`S' followed by itself, so a path that begins with a marker stays
+unambiguous under the length prefix."
   (let ((id (malebolge--request-id "hi" "followUp" 'absent)))
     (should (string-match-p "\\`[0-9a-f]\\{32\\}\\.[0-9a-f]\\{64\\}\\'" id))
     (should (equal "11f86fb58b6a4beadd97fa9ac24ab9ffa5b3f74434cc65bbf6ca2a6266e7abe8"
@@ -1607,8 +1743,19 @@ is never applied: no transcript line is the text the record carried."
                    (malebolge--digest "\u00e9" "steer" "chair")))
     (should (equal "adf436deb913ed6bebe4a86e335e1b05d8e82e87cddb760a2013784240d73a21"
                    (malebolge--digest "hi" "followUp" 'null)))
+    ;; A path whose first character is a marker is still a path.
+    (should (equal "a641fb3a2dad4c310fd9bb6b66ffa44657bb873711b335ff35da9dc13f1f1596"
+                   (malebolge--digest "hi" "steer" "S")))
+    (should (equal "f7fa47c0431702c04369bcbb970493499a3ff5cab946f2a2f101d29f6071fa2f"
+                   (malebolge--digest "hi" "steer" "N")))
+    (should (equal "926d9a4a5705af26a0b4450230cfdce744ecd8c63d2595765b0bc31c9709edf5"
+                   (malebolge--digest "hi" "steer" "/tmp/a b/")))
+    (should (equal "60551e39c634062c13d04d0835c4f82f39c2b07e4dbe600d72466f530938253a"
+                   (malebolge--digest "\u00e9" "steer" 'absent)))
     (should-not (equal (malebolge--digest "hi" "followUp" 'absent)
-                       (malebolge--digest "hi" "followUp" 'null)))))
+                       (malebolge--digest "hi" "followUp" 'null)))
+    (should-not (equal (malebolge--digest "hi" "steer" 'absent)
+                       (malebolge--digest "hi" "followUp" 'absent)))))
 
 (ert-deftest malebolge-queue-frame-replaces-and-labels-its-rows ()
   "Each newer queue record replaces the list and explains a steer."
@@ -1724,6 +1871,484 @@ is never applied: no transcript line is the text the record carried."
                                                      (malebolge-test--sent-request-id)
                                                      "done" 2 9))
     (should (equal "newer" (malebolge-test--draft-text)))))
+
+;;; SL-013 PHASE-06 half B: wire fields, host context, topic actions
+
+(defun malebolge-test--sent-input-frame ()
+  "The first captured frame, decoded, as the attach client received it."
+  (car (malebolge-test--frame-values)))
+
+(defun malebolge-test--draft-header-text ()
+  "The draft's header line as it reads right now."
+  (with-current-buffer malebolge-draft-buffer-name
+    (malebolge-test--header-line)))
+
+;;; T2: mode and hostContext on the wire
+
+(ert-deftest malebolge-submit-sends-a-steer-with-the-attachments-context ()
+  "C-c C-c writes mode steer and the attachment's host path, exactly as held."
+  (malebolge-test--with-session
+    (malebolge--set-state :context "/tmp/origin/")
+    (malebolge-test--insert-draft "steer me")
+    (malebolge-test--submit)
+    (malebolge-test--wait)
+    (let ((frame (malebolge-test--sent-input-frame)))
+      (should (equal "input" (alist-get 'type frame)))
+      (should (equal "steer" (alist-get 'mode frame)))
+      (should (equal "/tmp/origin/" (alist-get 'hostContext frame)))
+      (should (equal "steer me" (alist-get 'content frame))))))
+
+(ert-deftest malebolge-follow-up-sends-a-follow-up-with-the-same-context ()
+  "C-c C-f writes the same text as mode followUp, with the same context."
+  (malebolge-test--with-session
+    (malebolge--set-state :context "/tmp/origin/")
+    (malebolge-test--insert-draft "follow me")
+    (with-current-buffer draft
+      (call-interactively #'malebolge-follow-up))
+    (malebolge-test--wait)
+    (let ((frame (malebolge-test--sent-input-frame)))
+      (should (equal "followUp" (alist-get 'mode frame)))
+      (should (equal "/tmp/origin/" (alist-get 'hostContext frame)))
+      (should (equal "follow me" (alist-get 'content frame))))))
+
+(ert-deftest malebolge-an-absent-context-omits-the-host-context-key ()
+  "Absent means this sender supplies no context update, so the key is omitted."
+  (malebolge-test--with-session
+    (malebolge--set-state :context 'absent)
+    (malebolge-test--insert-draft "no context")
+    (malebolge-test--submit)
+    (malebolge-test--wait)
+    (let ((frame (malebolge-test--sent-input-frame)))
+      (should (equal "steer" (alist-get 'mode frame)))
+      (should-not (assq 'hostContext frame)))))
+
+(ert-deftest malebolge-a-cleared-context-crosses-as-json-null ()
+  "A cleared context is the key present and null, never a missing key."
+  (malebolge-test--with-session
+    (malebolge--set-state :context 'null)
+    (malebolge-test--insert-draft "cleared context")
+    (malebolge-test--submit)
+    (malebolge-test--wait)
+    (let ((frame (malebolge-test--sent-input-frame)))
+      (should (assq 'hostContext frame))
+      (should (eq :null (alist-get 'hostContext frame)))
+      (should (string-match-p "\"hostContext\":null"
+                              (malebolge-test--capture-bytes))))))
+
+(ert-deftest malebolge-a-mode-change-mints-a-fresh-request-id ()
+  "The same text as a follow-up is a different payload with its own id."
+  (malebolge-test--with-session
+    (malebolge--set-state :context 'absent)
+    (malebolge-test--insert-draft "same words")
+    (malebolge-test--submit)
+    (malebolge-test--wait)
+    (malebolge-test--record (malebolge-test--outcome "admission"
+                                                     (malebolge-test--sent-request-id)
+                                                     "queued" 1))
+    (malebolge-test--insert-draft "same words")
+    (with-current-buffer draft
+      (call-interactively #'malebolge-follow-up))
+    (malebolge-test--wait)
+    (let* ((frames (malebolge-test--frame-values))
+           (first (car frames))
+           (second (cadr frames)))
+      (should (= 2 (length frames)))
+      (should (equal "steer" (alist-get 'mode first)))
+      (should (equal "followUp" (alist-get 'mode second)))
+      (should-not (equal (alist-get 'requestId first)
+                         (alist-get 'requestId second))))))
+
+(ert-deftest malebolge-a-context-change-mints-a-fresh-request-id ()
+  "The same text under another host context is a different payload."
+  (malebolge-test--with-session
+    (malebolge--set-state :context "/tmp/one/")
+    (malebolge-test--insert-draft "same words")
+    (malebolge-test--submit)
+    (malebolge-test--wait)
+    (malebolge-test--record (malebolge-test--outcome "admission"
+                                                     (malebolge-test--sent-request-id)
+                                                     "queued" 1))
+    (malebolge--set-state :context "/tmp/two/")
+    (malebolge-test--insert-draft "same words")
+    (malebolge-test--submit)
+    (malebolge-test--wait)
+    (let* ((frames (malebolge-test--frame-values))
+           (first (car frames))
+           (second (cadr frames)))
+      (should (= 2 (length frames)))
+      (should (equal "/tmp/one/" (alist-get 'hostContext first)))
+      (should (equal "/tmp/two/" (alist-get 'hostContext second)))
+      (should-not (equal (alist-get 'requestId first)
+                         (alist-get 'requestId second))))))
+
+;;; T3: attachment-scoped host context
+
+(ert-deftest malebolge-context-starts-from-the-invoking-buffer ()
+  "A new attachment takes the invoking buffer's default-directory verbatim,
+trailing slash included, and the draft header shows it."
+  (let ((directory (file-name-as-directory
+                    (make-temp-file "malebolge-ert-origin" t))))
+    (unwind-protect
+        (progn
+          (malebolge-test--reset)
+          (let ((default-directory directory))
+            (malebolge-test--attach-raw))
+          (should (equal directory (malebolge--state :context)))
+          (should (string-match-p (regexp-quote directory)
+                                  (malebolge-test--draft-header-text))))
+      (delete-directory directory t)
+      (malebolge-test--reset))))
+
+(ert-deftest malebolge-a-remote-or-missing-origin-starts-unset ()
+  "A remote or missing default-directory starts the context absent.
+The draft header says so explicitly rather than showing a stale path."
+  (dolist (directory '("/ssh:malebolge-test:/tmp/" "/nonexistent-malebolge-ert/"))
+    (unwind-protect
+        (progn
+          (malebolge-test--reset)
+          (let ((default-directory directory))
+            (malebolge-test--attach-raw))
+          (should (eq 'absent (malebolge--state :context)))
+          (should (string-match-p "Host context: none"
+                                  (malebolge-test--draft-header-text))))
+      (malebolge-test--reset))))
+
+(ert-deftest malebolge-set-context-takes-a-local-directory-and-sends-nothing ()
+  "C-c C-d stores the chosen directory, shows it, and writes no frame."
+  (malebolge-test--with-session
+    (malebolge--set-state :context 'absent)
+    (cl-letf (((symbol-function 'read-directory-name)
+               (lambda (&rest _) "/tmp/chosen/")))
+      (call-interactively #'malebolge-set-context))
+    (should (equal "/tmp/chosen/" (malebolge--state :context)))
+    (should (string-match-p "Host context: /tmp/chosen/"
+                            (malebolge-test--draft-header-text)))
+    (malebolge-test--wait)
+    (should (= 0 (length (malebolge-test--frames))))))
+
+(ert-deftest malebolge-clearing-the-context-takes-a-prefix-argument ()
+  "C-u C-c C-d clears the context without prompting, and the header says so."
+  (malebolge-test--with-session
+    (malebolge--set-state :context "/tmp/chosen/")
+    (let ((current-prefix-arg '(4)))
+      (cl-letf (((symbol-function 'read-directory-name)
+                 (lambda (&rest _)
+                   (error "clearing the context must not prompt"))))
+        (call-interactively #'malebolge-set-context)))
+    (should (eq 'null (malebolge--state :context)))
+    (should (string-match-p "Host context: none (cleared)"
+                            (malebolge-test--draft-header-text)))
+    (malebolge-test--wait)
+    (should (= 0 (length (malebolge-test--frames))))))
+
+(ert-deftest malebolge-set-context-refuses-a-remote-directory ()
+  "A remote directory is no host project context; the prior selection stays."
+  (malebolge-test--with-session
+    (malebolge--set-state :context "/tmp/prior/")
+    (cl-letf (((symbol-function 'read-directory-name)
+               (lambda (&rest _) "/ssh:host:/srv/")))
+      (should-error (call-interactively #'malebolge-set-context)
+                    :type 'user-error))
+    (should (equal "/tmp/prior/" (malebolge--state :context)))))
+
+(ert-deftest malebolge-the-host-path-bound-counts-utf-8-bytes ()
+  "Exactly 4096 UTF-8 bytes crosses; a byte more is refused before sending."
+  (malebolge-test--with-session
+    ;; 2048 two-byte characters are exactly 4096 bytes.
+    (malebolge--set-state :context (make-string 2048 ?\xe9))
+    (malebolge-test--insert-draft "at the bound")
+    (malebolge-test--submit)
+    (malebolge-test--wait)
+    (should (= 1 (length (malebolge-test--frames))))
+    (should (equal (make-string 2048 ?\xe9)
+                   (alist-get 'hostContext (malebolge-test--sent-input-frame))))))
+
+(ert-deftest malebolge-an-over-limit-host-path-is-refused-before-submitting ()
+  "One byte past 4096 is refused: nothing sent, the draft kept."
+  (malebolge-test--with-session
+    (malebolge--set-state :context (concat (make-string 2048 ?\xe9) "x"))
+    (malebolge-test--insert-draft "keep me")
+    (let ((failure (should-error (malebolge-test--submit) :type 'user-error)))
+      (should (string-match-p "4096" (error-message-string failure))))
+    (malebolge-test--wait)
+    (should (= 0 (length (malebolge-test--frames))))
+    (should (equal "keep me" (malebolge-test--draft-text)))))
+
+(ert-deftest malebolge-reattach-takes-the-new-origins-context ()
+  "A new attachment replaces the context with its own originating directory."
+  (let ((first (file-name-as-directory (make-temp-file "malebolge-ert-first" t)))
+        (second (file-name-as-directory (make-temp-file "malebolge-ert-second" t))))
+    (unwind-protect
+        (progn
+          (malebolge-test--reset)
+          (let ((default-directory first))
+            (malebolge-test--attach-raw))
+          (should (equal first (malebolge--state :context)))
+          (delete-process (get-buffer-process (get-buffer malebolge-buffer-name)))
+          (malebolge-test--wait)
+          (let ((default-directory second))
+            (malebolge-test--attach-raw))
+          (should (equal second (malebolge--state :context)))
+          (should (string-match-p (regexp-quote second)
+                                  (malebolge-test--draft-header-text))))
+      (delete-directory first t)
+      (delete-directory second t)
+      (malebolge-test--reset))))
+
+;;; T4: topic parsing, annotations and the one write path
+
+(ert-deftest malebolge-topics-parse-every-field-and-absent-trailing-ones ()
+  "Each row becomes a plist; an unset field, even a trailing one, is empty."
+  (cl-letf (((symbol-function 'malebolge--client)
+             (lambda (_args)
+               '(:stdout "default\t\t\t\nwork\t/tmp/work\tmail\tfaux/faux-2\nsplit\n"
+                 :stderr ""))))
+    (should (equal '((:name "default" :directory "" :toolset "" :model "")
+                     (:name "work" :directory "/tmp/work" :toolset "mail"
+                      :model "faux/faux-2")
+                     (:name "split" :directory "" :toolset "" :model ""))
+                   (malebolge--topics)))
+    (should (equal '("default" "work" "split") (malebolge--topic-names)))))
+
+(ert-deftest malebolge-topic-names-read-the-one-topic-parse ()
+  "Naming the topics asks the daemon once and reads the parsed rows."
+  (let (calls)
+    (cl-letf (((symbol-function 'malebolge--client)
+               (lambda (args)
+                 (push args calls)
+                 '(:stdout "default\t\t\t\nwork\t\t\t\n" :stderr ""))))
+      (should (equal '("default" "work") (malebolge--topic-names)))
+      (should (equal '(("--topics")) calls)))))
+
+(ert-deftest malebolge-topic-names-are-annotated-through-completion-metadata ()
+  "The candidates stay the plain names; metadata carries model and toolset.
+Plain completion, Vertico and Marginalia therefore see the same name."
+  (malebolge-test--with-session
+    (malebolge-test--with-client-choice
+        (malebolge-test--topic-replies)
+        (malebolge-test--chooser-answers "open the latest conversation")
+      (malebolge-test--with-fast-detach
+        (malebolge-test--started-args (lambda () (malebolge-attach '(4)))))
+      (let* ((ask (malebolge-test--offer "Topic: "))
+             (annotate (plist-get (plist-get ask :extra) :annotation-function)))
+        (should (equal '("default" "work" "+ create a topic")
+                       (plist-get ask :collection)))
+        (should (functionp annotate))
+        (should (equal "  default model | default toolset"
+                       (funcall annotate "default")))
+        (should (equal "  faux/faux-2 | mail" (funcall annotate "work")))
+        (should (equal "" (funcall annotate "+ create a topic")))))))
+
+(defun malebolge-test--create-answers (name model toolset &optional write)
+  "The client replies and prompt answers a topic creation needs.
+NAME, MODEL and TOOLSET are what each question answers; WRITE is the
+`--set-topic' argv the test expects."
+  (list (append (malebolge-test--topic-replies)
+                (list (cons '("--models")
+                            '(:stdout "faux/faux\nfaux/faux-2\n" :stderr ""))
+                      (cons (or write (list "--set-topic" name))
+                            '(:stdout "" :stderr ""))))
+        (list (cons "Topic: " "+ create a topic")
+              (cons "New topic name: " name)
+              (cons (format "Model for %s: " name) model)
+              (cons (format "Toolset for %s: " name) toolset))))
+
+(ert-deftest malebolge-creating-a-topic-sends-exactly-one-write ()
+  "Create asks name, model and toolset, then sends one --set-topic call.
+No conversation is created or switched, so the attachment is untouched."
+  (malebolge-test--with-session
+    (let* ((fixture (malebolge-test--create-answers
+                     "gen" "faux/faux-2" "mail"
+                     '("--set-topic" "gen" "--model" "faux/faux-2"
+                       "--toolset" "mail")))
+           (replies (car fixture))
+           (answers (cadr fixture)))
+      (malebolge-test--with-client-choice replies answers
+        (let ((before (malebolge-test--capture-bytes)))
+          (malebolge-attach '(4))
+          (malebolge-test--wait)
+          (let ((writes (cl-remove-if-not
+                         (lambda (args) (equal (car args) "--set-topic"))
+                         malebolge-test--client-calls)))
+            (should (equal 1 (length writes)))
+            (should (equal '("--set-topic" "gen" "--model" "faux/faux-2"
+                             "--toolset" "mail")
+                           (car writes))))
+          (should (equal '("interactive" "mail" "default")
+                         (plist-get (malebolge-test--offer "Toolset for gen: ")
+                                    :collection)))
+          (should (equal '("faux/faux" "faux/faux-2" "default")
+                         (plist-get (malebolge-test--offer "Model for gen: ")
+                                    :collection)))
+          (should (equal before (malebolge-test--capture-bytes))))))))
+
+(ert-deftest malebolge-an-unset-create-field-is-left-absent ()
+  "Choosing `default' for model and toolset sends a bare --set-topic NAME."
+  (let* ((fixture (malebolge-test--create-answers
+                   "gen" "default" "default" '("--set-topic" "gen")))
+         (replies (car fixture))
+         (answers (cadr fixture)))
+    (malebolge-test--with-client-choice replies answers
+      (should (eq 'none (malebolge--choose-target)))
+      (should (member '("--set-topic" "gen") malebolge-test--client-calls)))))
+
+(ert-deftest malebolge-editing-the-model-leaves-the-toolset-absent ()
+  "The edit-model action sends one field, and no toolset flag at all."
+  (malebolge-test--with-client-choice
+      (append (malebolge-test--topic-replies)
+              (list (cons '("--models")
+                          '(:stdout "faux/faux\nfaux/faux-2\n" :stderr ""))
+                    (cons '("--set-topic" "work" "--model" "faux/faux-2")
+                          '(:stdout "" :stderr ""))))
+      (append (malebolge-test--chooser-answers "edit the model")
+              '(("Model for work: " . "faux/faux-2")))
+    (should (eq 'none (malebolge--choose-target)))
+    (should (member '("--set-topic" "work" "--model" "faux/faux-2")
+                    malebolge-test--client-calls))
+    (should-not (cl-some (lambda (args) (member "--toolset" args))
+                         malebolge-test--client-calls))
+    (should-not (cl-some (lambda (args) (member "--no-toolset" args))
+                         malebolge-test--client-calls))))
+
+(ert-deftest malebolge-editing-the-toolset-leaves-the-model-absent ()
+  "The edit-toolset action sends one field, and no model flag at all."
+  (malebolge-test--with-client-choice
+      (append (malebolge-test--topic-replies)
+              (list (cons '("--set-topic" "work" "--toolset" "mail")
+                          '(:stdout "" :stderr ""))))
+      (append (malebolge-test--chooser-answers "edit the toolset")
+              '(("Toolset for work: " . "mail")))
+    (should (eq 'none (malebolge--choose-target)))
+    (should (member '("--set-topic" "work" "--toolset" "mail")
+                    malebolge-test--client-calls))
+    (should-not (cl-some (lambda (args) (member "--model" args))
+                         malebolge-test--client-calls))
+    (should-not (cl-some (lambda (args) (member "--no-model" args))
+                         malebolge-test--client-calls))))
+
+(ert-deftest malebolge-clearing-a-field-sends-only-its-clear-flag ()
+  "A clear writes --no-model or --no-toolset, and leaves the other field absent."
+  (malebolge-test--with-client-choice
+      (append (malebolge-test--topic-replies)
+              (list (cons '("--models") '(:stdout "faux/faux\n" :stderr ""))
+                    (cons '("--set-topic" "work" "--no-model")
+                          '(:stdout "" :stderr ""))
+                    (cons '("--set-topic" "work" "--no-toolset")
+                          '(:stdout "" :stderr ""))))
+      (append (malebolge-test--chooser-answers "edit the model")
+              '(("Model for work: " . "none")))
+    (should (eq 'none (malebolge--choose-target)))
+    (should (member '("--set-topic" "work" "--no-model")
+                    malebolge-test--client-calls)))
+  (malebolge-test--with-client-choice
+      (append (malebolge-test--topic-replies)
+              (list (cons '("--set-topic" "work" "--no-toolset")
+                          '(:stdout "" :stderr ""))))
+      (append (malebolge-test--chooser-answers "edit the toolset")
+              '(("Toolset for work: " . "none")))
+    (should (eq 'none (malebolge--choose-target)))
+    (should (member '("--set-topic" "work" "--no-toolset")
+                    malebolge-test--client-calls))))
+
+(ert-deftest malebolge-a-topic-write-timeout-is-unknown-and-never-retried ()
+  "A client timeout on the write is reported as unknown, and not retried."
+  (malebolge-test--with-prompts
+      (append (malebolge-test--chooser-answers "edit the toolset")
+              '(("Toolset for work: " . "mail")))
+    (let ((calls 0))
+      (cl-letf (((symbol-function 'malebolge--client)
+                 (lambda (args)
+                   (setq calls (1+ calls))
+                   (pcase (car args)
+                     ("--topics"
+                      '(:stdout "default\t\t\t\nwork\t\t\t\n" :stderr ""))
+                     ("--set-topic"
+                      (user-error "malebolge: malebolge-attach --set-topic \
+did not answer in 5.0 seconds; the outcome is unknown"))
+                     (_ (error "unexpected client call: %S" args))))))
+        (let ((failure (should-error (malebolge--choose-target)
+                                     :type 'user-error)))
+          (should (string-match-p "unknown" (error-message-string failure))))
+        ;; The topics listing and the one write: no retry.
+        (should (= 2 calls))))))
+
+(ert-deftest malebolge-a-topic-create-refuses-the-reserved-and-malformed-names ()
+  "`default' and a name outside the daemon's rule are refused before a write."
+  (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "default")))
+    (should-error (malebolge--new-topic-name) :type 'user-error))
+  (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "Not A Name")))
+    (should-error (malebolge--new-topic-name) :type 'user-error))
+  (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "work-2")))
+    (should (equal "work-2" (malebolge--new-topic-name)))))
+
+(ert-deftest malebolge-cancelling-the-topic-choice-keeps-the-attachment-and-context ()
+  "A cancelled prompt signals quit before anything is detached or written."
+  (malebolge-test--with-session
+    (malebolge--set-state :context "/tmp/prior/")
+    (let ((cancelled nil))
+      (condition-case nil
+          (cl-letf (((symbol-function 'malebolge--client)
+                     (lambda (_args)
+                       '(:stdout "default\t\t\t\n" :stderr "")))
+                    ((symbol-function 'completing-read)
+                     (lambda (&rest _) (signal 'quit nil)))
+                    ((symbol-function 'message) #'ignore)
+                    ((symbol-function 'redisplay) #'ignore))
+            (malebolge-attach '(4)))
+        (quit (setq cancelled t)))
+      (should cancelled)
+      (should (process-live-p (get-buffer-process transcript)))
+      (should (equal "/tmp/prior/" (malebolge--state :context)))
+      (malebolge-test--wait)
+      (should (= 0 (length (malebolge-test--frames)))))))
+
+(ert-deftest malebolge-cancelling-a-topic-create-makes-no-write ()
+  "Cancelling the name prompt makes no --set-topic call."
+  (let (calls)
+    (cl-letf (((symbol-function 'malebolge--client)
+               (lambda (args)
+                 (push args calls)
+                 '(:stdout "default\t\t\t\n" :stderr "")))
+              ((symbol-function 'completing-read)
+               (lambda (&rest _) "+ create a topic"))
+              ((symbol-function 'read-string)
+               (lambda (&rest _) (signal 'quit nil)))
+              ((symbol-function 'message) #'ignore)
+              ((symbol-function 'redisplay) #'ignore))
+      (condition-case nil
+          (malebolge--choose-target)
+        (quit nil)))
+    (should (equal '(("--topics")) calls))))
+
+(ert-deftest malebolge-a-topic-named-like-the-create-label-wins ()
+  "A listing that carries the label as a name is that topic, not the action.
+Creating it again would be refused, so the topic wins and no write happens."
+  (malebolge-test--with-session
+    (malebolge-test--with-client-choice
+        (list (cons '("--topics")
+                    '(:stdout "+ create a topic\t/tmp/odd\t\t\n" :stderr "")))
+        '(("Topic: " . "+ create a topic")
+          ("Action on topic + create a topic: " . "open the latest conversation"))
+      (let ((started (malebolge-test--with-fast-detach
+                       (malebolge-test--started-args
+                        (lambda () (malebolge-attach '(4)))))))
+        (should (equal '("--topic" "+ create a topic" "--emacs-v1") started))
+        (should-not (cl-some (lambda (args) (equal (car args) "--set-topic"))
+                             malebolge-test--client-calls))))))
+
+(ert-deftest malebolge-recover-restores-a-retained-submission-without-sending-it ()
+  "Recovery puts the retained snapshot back in the draft and writes nothing."
+  (malebolge-test--with-session
+    (malebolge-test--insert-draft "retained words")
+    (malebolge-test--submit)
+    (malebolge-test--wait)
+    (malebolge-test--insert-draft "")
+    (malebolge-test--with-prompts
+        (lambda (_prompt collection) (caar collection))
+      (call-interactively #'malebolge-recover))
+    (should (equal "retained words" (malebolge-test--draft-text)))
+    (malebolge-test--wait)
+    (should (= 1 (length (malebolge-test--frames))))))
 
 (provide 'malebolge-ert)
 ;;; malebolge-ert.el ends here

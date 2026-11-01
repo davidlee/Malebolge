@@ -14,7 +14,9 @@
 ;; draft survives the process and reattachment.
 ;;
 ;; Draft keys (also bound in the transcript):
-;;   C-c C-c  submit the draft as one input frame
+;;   C-c C-c  submit the draft as a steer
+;;   C-c C-f  submit the same draft as a follow-up
+;;   C-c C-d  choose the host project directory (C-u clears it)
 ;;   C-c C-a  abort the current run
 ;;   C-c C-m  compact the transcript (optional instructions)
 ;;   C-c C-o  orient: re-send SATAN's fresh boot context as an input
@@ -37,11 +39,14 @@
 ;; `malebolge-start' starts satan-mcp (when loaded), the daemon's systemd
 ;; user unit, and attaches; `malebolge-stop' stops the unit.
 ;;
-;; `M-x malebolge-attach' with a prefix argument asks the daemon which
-;; conversations it holds, prompts for one, and switches to it; choosing
-;; `new' there asks which topic to create it in.  The switch is refused
-;; while the draft holds unsent text: the draft is shared, so it would
-;; otherwise post one conversation's words to another.
+;; `M-x malebolge-attach' with a prefix argument asks the daemon for its
+;; topics first, each annotated with its model and toolset, plus an action
+;; that creates one.  A second prompt then picks the action: open the
+;; latest conversation, choose one, create one, or edit the topic's model
+;; or toolset.  The reserved `default' topic offers conversation actions
+;; only.  The switch is refused while the draft holds unsent text: the
+;; draft is shared, so it would otherwise post one conversation's words to
+;; another.
 ;;
 ;; `M-x malebolge-set-topic-model' picks a topic and sets the model its
 ;; new conversations are created with.
@@ -136,15 +141,21 @@ Keys: `:process'; `:phase', one of `starting', `ready' and `failed';
 incomplete record; `:pending', the tracked submissions; `:revision';
 `:target', `(PROFILE . CONVERSATION)' once a record names it;
 `:generation'; `:stderr', the pipe collecting the client's standard
-error or nil; and `:timer'.")
+error or nil; `:context', the attachment's host context, one of the
+symbol `absent', the symbol `null' or a path string; and `:timer'.")
 
 (defvar malebolge--last-report nil
   "The last thing this client told the operator about a submission.")
 
-(defconst malebolge--key-summary
-  (concat "C-c C-c submit  C-c C-a abort  C-c C-m compact  C-c C-o orient  "
-          "C-c C-q quit  C-c C-e draft  C-c C-h help")
-  "The controls, on one line: a header line shows a newline as ^J.")
+(defconst malebolge--draft-key-summary
+  (concat "C-c C-c steer  C-c C-f follow-up  C-c C-d context  C-c C-a abort  "
+          "C-c C-m compact  C-c C-o orient  C-c C-q quit  C-c C-h help")
+  "The draft's controls, on one line: a header line shows ^J for a newline.
+The draft omits `C-c C-e', which only the transcript binds.")
+
+(defconst malebolge--transcript-key-summary
+  (concat malebolge--draft-key-summary "  C-c C-e draft")
+  "The transcript's controls: the draft's, plus the way back to the draft.")
 
 (defvar malebolge-transcript-mode-map (make-sparse-keymap))
 (defvar malebolge-draft-mode-map (make-sparse-keymap))
@@ -153,6 +164,8 @@ error or nil; and `:timer'.")
   "Populate the mode maps once, sharing the controls between both modes."
   (dolist (map (list malebolge-transcript-mode-map malebolge-draft-mode-map))
     (define-key map (kbd "C-c C-c") #'malebolge-submit)
+    (define-key map (kbd "C-c C-f") #'malebolge-follow-up)
+    (define-key map (kbd "C-c C-d") #'malebolge-set-context)
     (define-key map (kbd "C-c C-a") #'malebolge-abort)
     (define-key map (kbd "C-c C-m") #'malebolge-compact)
     (define-key map (kbd "C-c C-o") #'malebolge-orient)
@@ -161,7 +174,8 @@ error or nil; and `:timer'.")
   (define-key malebolge-transcript-mode-map (kbd "C-c C-e") #'malebolge-draft)
   (define-key malebolge-transcript-mode-map (kbd "RET") #'malebolge-draft)
   ;; comint's EOF and subjob keys would close or kill the attach process.
-  (dolist (key (list (kbd "C-d") (kbd "C-c C-d") (kbd "C-c C-z") (kbd "C-c C-\\")))
+  ;; `C-c C-d' is no longer among them: it chooses the host context now.
+  (dolist (key (list (kbd "C-d") (kbd "C-c C-z") (kbd "C-c C-\\")))
     (define-key malebolge-transcript-mode-map
       (vector 'remap (lookup-key comint-mode-map key))
       #'malebolge--refuse-input)))
@@ -227,14 +241,16 @@ Each label REGEXP is matched against LINE as a whole."
   "Major mode for composing one message to the malebolge daemon.
 The buffer is plain text: RET inserts a newline and nothing is sent
 until \\[malebolge-submit]."
-  (setq-local header-line-format 'malebolge--key-summary)
+  ;; The header is dynamic: it reads the attachment's host context now, so
+  ;; attach, change and clear are all visible without rewriting the header.
+  (setq-local header-line-format '(:eval (malebolge--draft-header)))
   (electric-indent-mode -1))
 
 ;;;###autoload
 (define-derived-mode malebolge-transcript-mode comint-mode "Malebolge"
   "Major mode for the read-only malebolge transcript.
 Process output is inserted here; input is composed in the draft buffer."
-  (setq-local header-line-format 'malebolge--key-summary)
+  (setq-local header-line-format 'malebolge--transcript-key-summary)
   (setq-local font-lock-defaults '(malebolge--font-lock-keywords t))
   (setq-local comint-input-sender #'malebolge--refuse-input)
   ;; comint's own following suffices: a window whose point is at the
@@ -257,16 +273,29 @@ Process output is inserted here; input is composed in the draft buffer."
   (let ((process (get-buffer-process malebolge-buffer-name)))
     (and (process-live-p process) process)))
 
-(defun malebolge--send-frame (frame)
+(defun malebolge--send-frame (frame &optional mode context)
   "Write FRAME, a plist of JSON keys and values, to the attach process.
-Signal `user-error' when no live process is attached; nothing is sent."
+MODE, when non-nil, is the delivery mode an operator input carries, and
+FRAME then also carries CONTEXT: `absent' omits the key, `null' crosses
+as JSON null, and a path string crosses as itself.  Signal
+`user-error' when no live process is attached; nothing is sent."
   (let ((process (malebolge--live-process)))
     (unless process
       (user-error "malebolge: not attached to a live session; %s"
                   (if (get-buffer-process malebolge-buffer-name)
                       "the attach process has exited"
                     "run M-x malebolge-attach")))
-    (process-send-string process (concat (json-serialize frame) "\n"))))
+    (process-send-string
+     process
+     (concat
+      (json-serialize
+       (if mode
+           (append frame
+                   (list :mode mode)
+                   (unless (eq context 'absent)
+                     (list :hostContext (if (eq context 'null) :null context))))
+         frame))
+      "\n"))))
 
 (defun malebolge--pop-to-draft ()
   "Create or reuse the draft buffer and show it below the transcript."
@@ -395,6 +424,84 @@ signal keys are remapped to."
      (if (plist-get entry :resolved)
          entry
        (plist-put entry :status "unknown")))))
+
+;;; The host context
+
+(defconst malebolge--host-context-limit 4096
+  "The most UTF-8 bytes a host context path may occupy on the wire.
+The daemon validates the same bound; refusing here keeps an oversized
+path off the wire and the draft intact.")
+
+(defun malebolge--context ()
+  "The current attachment's host context.
+One of the symbol `absent', the symbol `null', or a path string: `null'
+says the operator cleared it, and is not the same as `absent'."
+  (let ((context (malebolge--state :context)))
+    (cond ((stringp context) context)
+          ((eq context 'null) 'null)
+          (t 'absent))))
+
+(defun malebolge--local-directory-p (directory)
+  "Whether DIRECTORY is an absolute, existing, local directory.
+A remote directory is never suitable: the room's host context is a
+local path, and checking it must not open a connection."
+  (and (stringp directory)
+       (file-name-absolute-p directory)
+       (not (file-remote-p directory))
+       (file-directory-p directory)))
+
+(defun malebolge--origin-context ()
+  "The host context a new attachment starts with.
+The invoking buffer's `default-directory' when that is a suitable local
+directory, otherwise `absent': a remote or missing directory starts
+unset, and the operator can still choose one."
+  (if (malebolge--local-directory-p default-directory)
+      default-directory
+    'absent))
+
+(defun malebolge--context-label ()
+  "How the current attachment's host context reads in the draft header."
+  (let ((context (malebolge--context)))
+    (cond ((stringp context) (concat "Host context: " context))
+          ((eq context 'null) "Host context: none (cleared)")
+          ((malebolge--state :process) "Host context: none")
+          (t "Host context: none (not attached)"))))
+
+(defun malebolge--draft-header ()
+  "The draft's header line: the host context, then the draft's controls."
+  (concat (malebolge--context-label) "    " malebolge--draft-key-summary))
+
+(defun malebolge--check-context (context)
+  "Refuse CONTEXT when its path is past the wire's UTF-8 byte bound."
+  (let ((bytes (and (stringp context)
+                    (string-bytes (encode-coding-string context 'utf-8)))))
+    (when (and bytes (> bytes malebolge--host-context-limit))
+      (user-error
+       "malebolge: the host path is %d UTF-8 bytes; the limit is %d"
+       bytes malebolge--host-context-limit))))
+
+;;;###autoload
+(defun malebolge-set-context (&optional clear)
+  "Choose the host project directory shown in the draft header.
+With a prefix argument CLEAR, forget the current directory instead, so
+submissions say there is no host context.  Nothing is sent: the
+selection travels with the next submission, and buffer navigation alone
+never contacts the daemon."
+  (interactive "P")
+  (unless malebolge--attachment
+    (user-error
+     "malebolge: not attached; the host context belongs to an attachment"))
+  (if clear
+      (malebolge--set-state :context 'null)
+    (let* ((current (malebolge--context))
+           (start (and (stringp current) current))
+           (directory (read-directory-name "Host directory: " start nil t)))
+      (unless (malebolge--local-directory-p directory)
+        (user-error "malebolge: %s is not a local directory" directory))
+      (malebolge--set-state :context directory)))
+  (force-mode-line-update t)
+  (malebolge--report "%s; it travels with the next submission"
+                     (malebolge--context-label)))
 
 ;;; Request identity
 
@@ -781,6 +888,9 @@ protocol: %s" reason)
     (malebolge--mark-unresolved-unknown)
     (malebolge--show-queue-unavailable reason)
     (malebolge--set-state :buffer "")
+    ;; The host context belongs to the attachment that chose it, so a stopped
+    ;; attachment holds none; a refused or cancelled switch never reaches here.
+    (malebolge--set-state :context nil)
     (let* ((process (malebolge--state :process))
            (stderr (malebolge--state :stderr))
            (errors (and (processp stderr) (process-buffer stderr))))
@@ -835,16 +945,18 @@ protocol: %s" reason)
            (malebolge--fail
             "the attachment ended with an incomplete final record")))))))
 
-(defun malebolge--begin (process &optional stderr)
+(defun malebolge--begin (process &optional stderr context)
   "Start framing PROCESS's output as the attached `--emacs-v1' client.
 STDERR is the pipe collecting the client's standard error, or nil when
-this attachment has none."
+this attachment has none.  CONTEXT is the new attachment's host
+context, taken from the invoking buffer; nil starts it `absent'."
   (setq malebolge--last-report nil)
   (let ((generation (1+ (or (plist-get malebolge--attachment :generation) 0))))
     (setq malebolge--attachment
           (list :process process :stderr stderr :phase 'starting
                 :startup "" :buffer "" :pending nil :revision nil
-                :target nil :generation generation :timer nil))
+                :target nil :generation generation :timer nil
+                :context (or context 'absent)))
     (malebolge--show-queue-unavailable "this attachment has shown no queue yet")
     (set-process-filter process #'malebolge--receive)
     (set-process-sentinel process #'malebolge--sentinel)
@@ -903,11 +1015,14 @@ payload can be sent under the identical id."
                  (equal context (plist-get entry :context)))
         (setq found entry)))))
 
-(defun malebolge--send-snapshot (text)
-  "Send TEXT as one operator input, tracking it until an outcome."
-  (let* ((mode "followUp")
-         (context 'absent)
-         (tracked (malebolge--tracked-payload-entry text mode context))
+(defun malebolge--send-snapshot (text mode context)
+  "Send TEXT as one operator input of MODE and CONTEXT, tracking it.
+MODE is `steer' or `followUp'; CONTEXT is `absent', `null' or a path
+string.  All three are hashed, so an identical payload reuses its
+tracked nonce and id while a changed one mints a fresh id.  A host path
+past the wire's bound is refused before anything is sent."
+  (malebolge--check-context context)
+  (let* ((tracked (malebolge--tracked-payload-entry text mode context))
          (nonce (or (plist-get tracked :nonce) (malebolge--nonce)))
          (request-id (malebolge--request-id text mode context nonce))
          (entry (malebolge--pending-for request-id)))
@@ -917,14 +1032,16 @@ payload can be sent under the identical id."
         (user-error "malebolge: that submission belongs to %s, not to this \
 attachment; its text is kept" (malebolge--entry-target-label entry)))
       (malebolge--send-frame (list :type "input" :content text
-                                  :requestId request-id))
+                                  :requestId request-id)
+                            mode context)
       (malebolge--report "resent the same submission; waiting for the daemon"))
      ((malebolge--awaiting-submission-p)
       (user-error "malebolge: a submission is still awaiting its \
-acknowledgement; send the same text to resend it, or M-x malebolge-recover"))
+acknowledgement; send the same payload to resend it, or M-x malebolge-recover"))
      (t
       (malebolge--send-frame (list :type "input" :content text
-                                  :requestId request-id))
+                                  :requestId request-id)
+                            mode context)
       (malebolge--set-state
        :pending (append (malebolge--state :pending)
                         (list (list :request-id request-id
@@ -976,19 +1093,27 @@ Every call through `malebolge--client' is bounded by it.")
 
 (defun malebolge--attach-arguments (target)
   "Extra arguments for the attach client when it should open TARGET.
-TARGET is nil for root, `new', a conversation id, or `(new . TOPIC)'
-for a new conversation in TOPIC.  The client is asked for the framed
-`--emacs-v1' output channel: one typed JSON record per line."
+TARGET is nil for root, `new', a conversation id, `(new . TOPIC)' for a
+new conversation in TOPIC, or `(latest . TOPIC)' for that topic's
+latest.  The client is asked for the framed `--emacs-v1' output
+channel: one typed JSON record per line."
   (cond ((null target) '("--emacs-v1"))
         ((equal target "new") '("--new" "--emacs-v1"))
-        ((consp target) (list "--topic" (cdr target) "--new" "--emacs-v1"))
+        ((consp target)
+         (if (eq (car target) 'latest)
+             (list "--topic" (cdr target) "--emacs-v1")
+           (list "--topic" (cdr target) "--new" "--emacs-v1")))
         (t (list "--conversation" target "--emacs-v1"))))
 
 (defun malebolge--target-label (target)
   "How TARGET reads inside a message.
-TARGET is nil for root, `new', a conversation id, or `(new . TOPIC)'."
+TARGET is nil for root, `new', a conversation id, `(new . TOPIC)' or
+`(latest . TOPIC)'."
   (cond ((equal target "new") "a new conversation")
-        ((consp target) (format "a new conversation in %s" (cdr target)))
+        ((consp target)
+         (if (eq (car target) 'latest)
+             (format "the latest conversation in %s" (cdr target))
+           (format "a new conversation in %s" (cdr target))))
         (t (format "conversation %s" target))))
 
 (defun malebolge--client (args)
@@ -1039,13 +1164,102 @@ the outcome is unknown"
         (when (buffer-live-p stderr)
           (kill-buffer stderr))))))
 
+(defun malebolge--topic-record (line)
+  "LINE from `--topics' as a topic plist, or nil when LINE names none.
+A record is `NAME<TAB>DIR<TAB>TOOLSET<TAB>MODEL'.  A field a topic
+leaves unset prints empty, so an absent trailing field is empty too."
+  (let* ((fields (split-string line "\t"))
+         (name (car fields)))
+    (when (and (stringp name) (not (string-empty-p name)))
+      (list :name name
+            :directory (or (nth 1 fields) "")
+            :toolset (or (nth 2 fields) "")
+            :model (or (nth 3 fields) "")))))
+
+(defun malebolge--topics ()
+  "The daemon's topics, one plist per `--topics' row.
+Each is `:name', `:directory', `:toolset' and `:model'; a field the
+topic leaves unset is the empty string.  The rows are parsed here once,
+and `malebolge--topic-names' reads this parse rather than splitting the
+listing a second way."
+  (let ((stdout (plist-get (malebolge--client '("--topics")) :stdout))
+        topics)
+    (dolist (line (split-string (or stdout "") "\n" t))
+      (let ((topic (malebolge--topic-record line)))
+        (when topic (push topic topics))))
+    (nreverse topics)))
+
 (defun malebolge--topic-names ()
-  "The topic names the daemon holds, `default' first.
-`--topics' prints one topic per line as `NAME<TAB>DIR<TAB>TOOLSET<TAB>MODEL',
-so each name is its line's first tab field."
-  (mapcar (lambda (line) (car (split-string line "\t")))
-          (split-string (plist-get (malebolge--client '("--topics")) :stdout)
-                        "\n" t)))
+  "The topic names the daemon holds, `default' first as it prints it."
+  (mapcar (lambda (topic) (plist-get topic :name)) (malebolge--topics)))
+
+(defun malebolge--topic-by-name (topics name)
+  "The topic in TOPICS whose name is NAME, or nil."
+  (let (found)
+    (dolist (topic topics found)
+      (when (equal name (plist-get topic :name))
+        (setq found topic)))))
+
+(defun malebolge--topic-field (value empty)
+  "VALUE when the topic set it, otherwise the words EMPTY."
+  (if (or (null value) (string-empty-p value)) empty value))
+
+(defun malebolge--topic-annotation-function (topics)
+  "An annotation function over TOPICS, showing each one's model and toolset.
+The completion candidates stay the plain names, so ordinary completion,
+Vertico and Marginalia all see the same selectable name; only the
+metadata adds the annotation beside it."
+  (let ((records topics))
+    (lambda (name)
+      (let ((topic (malebolge--topic-by-name records name)))
+        (if (null topic)
+            ""
+          (format "  %s | %s"
+                  (malebolge--topic-field (plist-get topic :model)
+                                          "default model")
+                  (malebolge--topic-field (plist-get topic :toolset)
+                                          "default toolset")))))))
+
+(defconst malebolge--create-topic-label "+ create a topic"
+  "The topic prompt's create action.
+No topic can be named this: a name is a leading letter or digit and up to
+63 more of `[a-z0-9._-]'.  A listing that does carry it is a topic, and
+wins over the action, because creating that topic again would be refused.")
+
+(defun malebolge--choose-topic (topics)
+  "Ask which topic to work on: TOPICS' names plus the create action.
+Each name keeps its plain spelling, with its model and toolset carried
+as completion annotation metadata."
+  (let* ((names (mapcar (lambda (topic) (plist-get topic :name)) topics))
+         (candidates (append names (list malebolge--create-topic-label)))
+         (completion-extra-properties
+          (list :annotation-function
+                (malebolge--topic-annotation-function topics))))
+    (completing-read "Topic: " candidates nil t)))
+
+(defconst malebolge--topic-actions
+  '(("open the latest conversation" . latest)
+    ("choose a conversation" . choose)
+    ("create a conversation" . create)
+    ("edit the model" . model)
+    ("edit the toolset" . toolset))
+  "The actions a chosen topic offers, in the order the prompt shows them.")
+
+(defconst malebolge--conversation-actions
+  '("open the latest conversation" "choose a conversation"
+    "create a conversation")
+  "The actions the reserved `default' topic offers: no topic write.")
+
+(defun malebolge--action-labels (topic)
+  "The actions the chosen TOPIC offers; `default' takes no topic write."
+  (if (equal topic "default")
+      malebolge--conversation-actions
+    (mapcar #'car malebolge--topic-actions)))
+
+(defun malebolge--choose-topic-for-write ()
+  "Ask which topic to write, `default' aside because it takes none."
+  (let ((names (remove "default" (malebolge--topic-names))))
+    (completing-read "Topic: " names nil t)))
 
 (defun malebolge--candidate-id (candidate)
   "The conversation id the candidate line CANDIDATE names, or nil.
@@ -1070,36 +1284,163 @@ mark is empty."
         (push line candidates)))
     (nreverse candidates)))
 
-(defun malebolge--new-target ()
-  "Ask which topic to create the new conversation in, and name its target.
-`default' needs no `--topic', so it stays the plain `new' target; any
-other name becomes `(new . TOPIC)', which the argv builder reads."
-  (let ((topic (completing-read "Topic: " (malebolge--topic-names)
-                                nil t nil nil "default")))
-    (if (equal topic "default") "new" (cons 'new topic))))
-
-(defun malebolge--choose-target ()
-  "Ask which conversation to attach to.
-The daemon's own lines come first, newest first, then `new'; choosing
-`new' asks for the topic to create it in.  A listing the daemon cut
-short says so as a message, never as a candidate."
-  (message "malebolge: asking the daemon which conversations it holds...")
+(defun malebolge--choose-conversation (topic)
+  "Ask which conversation in TOPIC to attach to.
+The daemon's own lines come first, newest first, and the target is the
+id the chosen line names.  A listing the daemon cut short says so as a
+message, never as a candidate."
+  (message "malebolge: asking the daemon which conversations topic %s holds..."
+           topic)
   (redisplay)
-  (let* ((listing (malebolge--client '("--list")))
+  (let* ((listing (malebolge--client (list "--list" "--topic" topic)))
          (candidates (malebolge--conversation-candidates
                       (or (plist-get listing :stdout) "")))
          (diagnostics (string-trim (or (plist-get listing :stderr) ""))))
     ;; Said after the prompt: a message sent before it would be replaced by
     ;; the minibuffer's own prompt before anyone could read it.
-    (prog1 (let ((choice (completing-read "Conversation (new to create): "
-                                          (append candidates (list "new"))
-                                          nil t)))
-             (if (equal choice "new")
-                 (malebolge--new-target)
-               ;; A candidate is the whole listing line; the target is its id.
-               (or (malebolge--candidate-id choice) choice)))
+    (prog1
+        (let ((choice (completing-read (format "Conversation in %s: " topic)
+                                       candidates nil t)))
+          (or (malebolge--candidate-id choice)
+              (user-error "malebolge: topic %s has no conversation %s"
+                          topic choice)))
       (unless (string-empty-p diagnostics)
         (message "malebolge: %s" diagnostics)))))
+
+(defconst malebolge--toolsets '("interactive" "mail")
+  "The room's documented toolset names.
+The daemon's per-profile policy decides whether a name is allowed, and
+its refusal is the authority; this list only offers the documented room
+set, and repeating it here is a recorded drift risk.")
+
+(defun malebolge--model-refs ()
+  "The catalogue's model refs, as `--models' prints them, one per line."
+  (split-string (or (plist-get (malebolge--client '("--models")) :stdout) "")
+                "\n" t))
+
+(defun malebolge--set-topic (name model toolset)
+  "Write topic NAME's MODEL and TOOLSET in one `--set-topic' call.
+Each field is nil (leave it absent), `none' (clear it) or the chosen
+value, so an edit never rewrites a field the operator did not choose.
+This is the one topic write path; a timeout is `malebolge--client's
+unknown outcome and is never retried here."
+  (let ((args (list "--set-topic" name)))
+    (pcase model
+      ('none (setq args (append args '("--no-model"))))
+      ((pred stringp) (setq args (append args (list "--model" model)))))
+    (pcase toolset
+      ('none (setq args (append args '("--no-toolset"))))
+      ((pred stringp) (setq args (append args (list "--toolset" toolset)))))
+    (malebolge--client args)))
+
+(defun malebolge--choose-model (topic)
+  "Ask for TOPIC's model, over the catalogue's refs plus `default'.
+`default' means no override, so the caller leaves the field absent."
+  (let ((choice (completing-read (format "Model for %s: " topic)
+                                 (append (malebolge--model-refs)
+                                         '("default"))
+                                 nil t)))
+    (unless (equal choice "default") choice)))
+
+(defun malebolge--choose-toolset (topic)
+  "Ask for TOPIC's toolset, over the room set plus `default'.
+`default' means no override, so the caller leaves the field absent."
+  (let ((choice (completing-read (format "Toolset for %s: " topic)
+                                 (append malebolge--toolsets '("default"))
+                                 nil t)))
+    (unless (equal choice "default") choice)))
+
+(defun malebolge--new-topic-name ()
+  "Ask for a new topic's name and check it before any write.
+The daemon applies the same rule; checking here refuses an empty name or
+the reserved `default' without a round trip."
+  (let ((name (read-string "New topic name: ")))
+    (cond ((equal name "default")
+           (user-error
+            "malebolge: `default' is reserved and takes no topic write"))
+          ((not (string-match-p "\\`[a-z0-9][a-z0-9._-]\\{0,63\\}\\'" name))
+           (user-error
+            "malebolge: a topic name is a letter or digit and up to 63 of \
+[a-z0-9._-]"))
+          (t name))))
+
+(defun malebolge--create-topic ()
+  "Create a topic: ask its name, model and toolset, then send one write.
+Every field is collected before the write, so cancelling any question
+makes no call, and an unset field is left absent rather than cleared.
+Nothing is attached afterwards: a topic write never switches
+conversations."
+  (let* ((name (malebolge--new-topic-name))
+         (model (malebolge--choose-model name))
+         (toolset (malebolge--choose-toolset name)))
+    (malebolge--set-topic name model toolset)
+    (malebolge--report
+     "created topic %s; run C-u M-x malebolge-attach to open it" name)))
+
+(defun malebolge--edit-topic-model (topic)
+  "Write TOPIC's model, leaving its directory and toolset absent.
+Choosing `none' clears the model, so the daemon's default applies."
+  (let ((choice (completing-read (format "Model for %s: " topic)
+                                 (append (malebolge--model-refs) '("none"))
+                                 nil t)))
+    (if (equal choice "none")
+        (progn
+          (malebolge--set-topic topic 'none nil)
+          (malebolge--report
+           "new conversations in topic %s take the daemon default model"
+           topic))
+      (malebolge--set-topic topic choice nil)
+      (malebolge--report "topic %s now uses %s" topic choice))))
+
+(defun malebolge--edit-topic-toolset (topic)
+  "Write TOPIC's toolset, leaving its directory and model absent.
+Choosing `none' clears it, so the profile's default applies."
+  (let ((choice (completing-read (format "Toolset for %s: " topic)
+                                 (append malebolge--toolsets '("none"))
+                                 nil t)))
+    (if (equal choice "none")
+        (progn
+          (malebolge--set-topic topic nil 'none)
+          (malebolge--report
+           "new conversations in topic %s take the profile default toolset"
+           topic))
+      (malebolge--set-topic topic nil choice)
+      (malebolge--report "new conversations in topic %s use the %s toolset"
+                         topic choice))))
+
+(defun malebolge--topic-action (topic)
+  "Ask what to do with TOPIC, and return the attach target or `none'.
+A create or an edit writes and returns `none': the chooser never
+switches conversations unless the operator chose a conversation action."
+  (let* ((labels (malebolge--action-labels topic))
+         (choice (completing-read (format "Action on topic %s: " topic)
+                                  labels nil t))
+         (action (cdr (assoc choice malebolge--topic-actions))))
+    (pcase action
+      ('latest (cons 'latest topic))
+      ('choose (malebolge--choose-conversation topic))
+      ('create (cons 'new topic))
+      ('model (malebolge--edit-topic-model topic) 'none)
+      ('toolset (malebolge--edit-topic-toolset topic) 'none)
+      (_ (user-error "malebolge: %s is not an action on topic %s"
+                     choice topic)))))
+
+(defun malebolge--choose-target ()
+  "Ask which topic, then what to do with it, and return the attach target.
+The topic comes first, each name annotated with its model and toolset,
+plus one create action; then one action prompt.  Return `none' when the
+action attaches nowhere: creating a topic and editing a field both write
+without a switch.  A cancelled prompt signals `quit' before anything is
+torn down."
+  (message "malebolge: asking the daemon which topics it holds...")
+  (redisplay)
+  (let* ((topics (malebolge--topics))
+         (choice (malebolge--choose-topic topics))
+         (topic (malebolge--topic-by-name topics choice)))
+    (if topic
+        (malebolge--topic-action (plist-get topic :name))
+      (malebolge--create-topic)
+      'none)))
 
 (defun malebolge--refuse-pending-draft ()
   "Refuse a conversation switch while the draft holds unsent text."
@@ -1137,13 +1478,14 @@ which does not erase (DEC-009)."
     (dolist (window (get-buffer-window-list buffer nil t))
       (set-window-point window (point-max)))))
 
-(defun malebolge--start-transcript (target)
+(defun malebolge--start-transcript (target context)
   "Start the attach client in the transcript buffer, attached to TARGET.
-TARGET is nil for root, `new', a conversation id, or `(new . TOPIC)'.
-A client that will not start is reported for root as a `[status]' line,
-as it always has been; for a chosen TARGET it signals `user-error'
-instead, leaving the transcript empty rather than silently attaching
-somewhere else."
+TARGET is nil for root, `new', a conversation id, `(new . TOPIC)' for a
+new conversation in TOPIC, or `(latest . TOPIC)' for that topic's
+latest.  CONTEXT is the new attachment's host context.  A client that
+will not start is reported for root as a `[status]' line, as it always
+has been; for a chosen TARGET it signals `user-error' instead, leaving
+the transcript empty rather than silently attaching somewhere else."
   (let ((buffer (get-buffer-create malebolge-buffer-name)))
     (with-current-buffer buffer
       (unless (derived-mode-p 'malebolge-transcript-mode)
@@ -1168,49 +1510,60 @@ somewhere else."
                                  (car malebolge-attach-command)
                                  (error-message-string err))))))))
         (when (car-safe started)
-          (malebolge--begin (car started) (cdr started)))))
+          (malebolge--begin (car started) (cdr started) context))))
     buffer))
 
 ;;;###autoload
 (defun malebolge-attach (&optional choose)
   "Attach to the malebolge daemon and open its companion draft buffer.
-With a prefix argument, ask the daemon which conversations it holds and
-prompt for the one to open: list, prompt, draft check, detach, attach, so
-nothing is torn down before the decisions that could refuse it.
-Without one, attach to root as always."
+With a prefix argument, ask the daemon for its topics first and then
+what to do with the chosen one: topic, action, draft check, detach,
+attach, so nothing is torn down before the decisions that could refuse
+it.  A topic creation or a field edit writes and attaches nowhere.
+Without a prefix argument, attach to root as always; the host context
+either way starts from the invoking buffer's `default-directory'."
   (interactive "P")
-  (let ((target (and choose (malebolge--choose-target))))
-    (when target
-      (malebolge--refuse-pending-draft)
-      (malebolge--detach-waiting))
-    (let ((buffer (malebolge--start-transcript target)))
-      (pop-to-buffer buffer)
-      (when target
-        (malebolge--follow buffer))
-      (malebolge--pop-to-draft))))
+  (let* ((context (malebolge--origin-context))
+         (chosen (and choose (malebolge--choose-target))))
+    (unless (eq chosen 'none)
+      (when chosen
+        (malebolge--refuse-pending-draft)
+        (malebolge--detach-waiting))
+      (let ((buffer (malebolge--start-transcript chosen context)))
+        (pop-to-buffer buffer)
+        (when chosen
+          (malebolge--follow buffer))
+        (malebolge--pop-to-draft)))
+    nil))
 
 ;;;###autoload
 (defun malebolge-set-topic-model ()
   "Set the model that a topic's new conversations are created with.
-Ask for a topic among the daemon's names, `default' aside because it
-takes none, then for a model among the daemon's catalogue refs, plus
-`none' to leave the topic on the default model.  A refusal is the
-client's own `user-error', reported as it comes."
+A thin wrapper over the chooser's edit-model action: ask for a topic,
+`default' aside because it takes none, then for a model among the
+daemon's catalogue refs, plus `none' to leave the topic on the default
+model.  A refusal is the client's own `user-error', reported as it
+comes."
   (interactive)
-  (let* ((names (remove "default" (malebolge--topic-names)))
-         (topic (completing-read "Topic: " names nil t))
-         (refs (split-string (plist-get (malebolge--client '("--models"))
-                                        :stdout)
-                             "\n" t))
-         (ref (completing-read (format "Model for %s: " topic)
-                               (append refs '("none")) nil t)))
-    (if (equal ref "none")
-        (progn
-          (malebolge--client (list "--set-topic" topic "--no-model"))
-          (message "malebolge: new conversations in topic %s take the daemon default model"
-                   topic))
-      (malebolge--client (list "--set-topic" topic "--model" ref))
-      (message "malebolge: topic %s now uses %s" topic ref))))
+  (malebolge--edit-topic-model (malebolge--choose-topic-for-write)))
+
+(defun malebolge--draft-text ()
+  "The draft buffer's exact text; signal when there is no draft buffer."
+  (let ((draft (get-buffer malebolge-draft-buffer-name)))
+    (unless draft
+      (user-error "malebolge: no draft buffer; use C-c C-e to start one"))
+    (with-current-buffer draft
+      (buffer-substring-no-properties (point-min) (point-max)))))
+
+(defun malebolge--submit-draft (mode)
+  "Send the whole draft as one operator input of MODE.
+The frame carries the attachment's host context, so the digest binds the
+same three fields the daemon validates.  An all-whitespace draft is
+refused; the exact text is sent otherwise, untrimmed."
+  (let ((text (malebolge--draft-text)))
+    (when (string-blank-p text)
+      (user-error "malebolge: the draft is empty"))
+    (malebolge--send-snapshot text mode (malebolge--context))))
 
 ;;;###autoload
 (defun malebolge-draft ()
@@ -1222,21 +1575,23 @@ client's own `user-error', reported as it comes."
 
 ;;;###autoload
 (defun malebolge-submit ()
-  "Send the whole draft as one input frame, keeping it until an outcome.
-The frame carries a request id bound to the exact text, the normalized
-mode and the absent host context, so an identical resend of a lost
+  "Send the whole draft as one steer, keeping it until an outcome.
+The frame carries a request id bound to the exact text, the `steer'
+mode and the attachment's host context, so an identical resend of a lost
 submission reuses that id.  The draft is cleared only by a matching
 `queued', `placed' or `done' acknowledgement, and only while it still
 holds exactly what was sent."
   (interactive)
-  (let ((draft (get-buffer malebolge-draft-buffer-name)))
-    (unless draft
-      (user-error "malebolge: no draft buffer; use C-c C-e to start one"))
-    (with-current-buffer draft
-      (let ((text (buffer-substring-no-properties (point-min) (point-max))))
-        (when (string-blank-p text)
-          (user-error "malebolge: the draft is empty"))
-        (malebolge--send-snapshot text)))))
+  (malebolge--submit-draft "steer"))
+
+;;;###autoload
+(defun malebolge-follow-up ()
+  "Send the whole draft as one follow-up, keeping it until an outcome.
+The same draft and the same host context as `malebolge-submit'; only the
+delivery mode differs, so it is a different payload with its own request
+id."
+  (interactive)
+  (malebolge--submit-draft "followUp"))
 
 ;;;###autoload
 (defun malebolge-abort ()
@@ -1278,21 +1633,48 @@ Only an all-whitespace draft is refused; leading spaces, blank interior
 lines, trailing spaces and leading `/` are preserved.
 
 ")
-    (princ malebolge--key-summary)
+    (princ "In the draft:\n  ")
+    (princ malebolge--draft-key-summary)
+    (princ "\n\nIn the transcript, the same controls and:\n  ")
+    (princ malebolge--transcript-key-summary)
     (princ "
 
-C-c C-c submits the exact draft text as one input frame.  The draft is
+C-c C-c submits the exact draft text as one steer: it waits for a
+boundary and cannot interrupt a running tool.  C-c C-f submits the same
+draft as a follow-up, with the same host context; only the delivery mode
+differs, so it is a new payload with its own request id.  The draft is
 kept until the daemon acknowledges that submission, and cleared only
 while it still holds exactly what was sent; a changed draft keeps every
 character and says the earlier snapshot was admitted.  `M-x
 malebolge-recover' restores a retained submission's text to the draft
 without sending it, and `M-x malebolge-queue' shows the attached
 conversation's queue.  C-c C-a aborts the current run, C-c C-m compacts
-the transcript
-(prompting for optional instructions), C-c C-o re-sends SATAN's fresh boot
-context (percept, attention, motive) as an input, and C-c C-q quits,
-detaching this client.  None of them clear or alter the draft.  The transcript is
-read-only; C-c C-e (or RET there) returns you to the draft.
+the transcript (prompting for optional instructions), C-c C-o re-sends
+SATAN's fresh boot context (percept, attention, motive) as an input, and
+C-c C-q quits, detaching this client.  None of them clear or alter the
+draft.  The transcript is read-only; C-c C-e (or RET there) returns you
+to the draft.
+
+Host context
+
+Each attachment holds an optional host project directory, shown at the
+left of the draft's header.  A new attachment starts with the invoking
+buffer's `default-directory' when that is a local directory, and starts
+with none when it is remote or missing.  C-c C-d chooses another local
+directory and C-u C-c C-d clears it, and the header says which it is.
+Choosing or clearing sends nothing: the selection travels with the next
+submission as data for a model-visible note, never as the room's working
+directory.
+
+Topics
+
+`M-x malebolge-attach' with a prefix argument asks for a topic first,
+annotated with its model and toolset, plus an action that creates one.
+A second prompt then opens the latest conversation, chooses one, creates
+one, or edits the topic's model or toolset.  The reserved `default'
+topic offers conversation actions only.  Creating or editing a topic
+sends one write and attaches nothing.  `M-x malebolge-set-topic-model'
+sets a topic's model on its own.
 
 Following
 
