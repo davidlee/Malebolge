@@ -32,12 +32,12 @@ Doctrine records and the config fix are uncommitted. No project gate was run.
 
 ## Harvest
 <!-- single-copy: updated in place each harvest; ids only, never restated content -->
-fresh-as-of: 2026-11-01 · PHASE-03 · da67de5
+fresh-as-of: 2026-11-01 · PHASE-04 · 045a905
 
 ### Produced
 
-- SL-013 — topic-first Emacs and CLI help design; PHASE-01–03 landed
-  (`6f561af`, `daeaa73`, `da67de5`).
+- SL-013 — topic-first Emacs and CLI help design; PHASE-01–04 landed
+  (`6f561af`, `daeaa73`, `da67de5`, `bdba731`, `045a905`).
 - IDE-011 — human-readable conversation labels.
 - IDE-012 — pi-durable capability audit.
 
@@ -80,6 +80,11 @@ The user-land copies are `~/.codex/skills/super-orchestrator`,
 `~/.codex/skills/pi-orchestrate`; the former includes
 `references/sub-orchestrator.md`. Claude-specific spawn/model names are
 superseded by the operator's Terra instruction and Codex collaboration tools.
+
+- PHASE-04 (2026-11-01): core landed at `bdba731` by a charter that ended at
+  the tool timeout; this continuation closed its named invalidation gap at
+  `045a905` and completed the phase. Detail, gates and residual risks:
+  `### PHASE-04 landed` under `## Autonomy log`.
 
 Preflight baseline at HEAD a2cdbad:
 
@@ -444,3 +449,118 @@ phase.
   phase changes how those turns build their env target.
 - PHASE-03 — corrected: the jail baseline split is 1 room-behind + 7
   project-context-probe, not 6 + 2 as PHASE-02's prose recorded.
+
+### PHASE-04 continuation preflight
+
+2026-11-01: the charter that produced `bdba731` was killed by the 30-minute
+tool timeout. Its commit landed; its verification, transition and the one named
+design gap did not. This seat adopted the commit as inherited work, re-ran its
+gates, and closed only the gap from design `sec-host-context`: the committed
+core invalidated the comparison on a failed note, a failed submit and an
+unprovable status, but not on a reconnect, cancellation, compaction, observed
+external note or daemon restart.
+
+### PHASE-04 landed
+
+Two commits: `bdba731` (`feat(sl-013): host-context notes and durable
+admission records` — the inherited core: ledger, note kind/encoding, admission
+statuses and frames, render handling, PHASE-04 tests) and `045a905`
+(`fix(sl-013): invalidate host context on bind, abort, compact and observed
+notes` — this continuation's gap closure).
+
+Shape of the gap closure (design `sec-host-context`):
+
+- `bind` invalidates the conversation's entry once its watch succeeded and the
+  connection is bound; a failed watch binds nothing and does not invalidate.
+- `abort` and `compact` invalidate inside `serialized(chains, id, …)`, so an
+  invalidation cannot land between another connection's note and its input; the
+  invalidation happens when the request is made, not only when it succeeds.
+- The bound conversation's event stream is observed: an appended model-visible
+  `malebolge.host-context` entry records that entry's own path (read only from
+  its structured `data`; its model text is never parsed), an unreadable value
+  invalidates, an overflow `snapshot` invalidates as a lost observation, and a
+  display-only same-kind write (no `model`) is ignored because it never reached
+  the model. Authorship is not observable (`byTaskId` is absent for operator
+  notes, as it would be for another writer's) and is not needed: the appended
+  entry's path is the context the conversation actually received.
+- A fresh daemon starts unknown; a restart therefore re-notes an unchanged path.
+
+Six real-harness tests were added (reconnect, abort, compact, observed external
+note, unreadable observed entry, restart), each also proving the one-shot
+direction: the next identical submission on that live connection sends no note.
+Red first: 5 failed / 19 passed in the PHASE-04 block for the missing
+invalidations (the restart test was already green because a fresh ledger is
+unknown by construction); green after implementation: 24/24, stable over five
+consecutive runs.
+
+Decisions:
+
+- PHASE-04 — decided: authorship of an observed note is not needed to use it;
+  the appended, model-visible entry states what the conversation received. Only
+  an unreadable value or a lost observation invalidates instead.
+- PHASE-04 — decided: abort/compact invalidate on request, inside the
+  per-conversation chain. A context cut we cannot disprove is unproven context;
+  a redundant note is the design's accepted cost.
+- PHASE-04 — decided: `hostContextOfEntry` reads `entry.data` only, so a string
+  that only looks like a note in model text can never become a believed value.
+- PHASE-04 — superseded: the dead charter's sheet recorded observed external
+  notes as deferred to PHASE-05; the bound event stream observes them today, so
+  the runtime sheet was refreshed and the deferral withdrawn.
+
+Gates, in this jail, run serially by the seat after the worker's run:
+
+- `biome format .` → exit 0, 0 errors, the same 6 pre-existing broken-symlink
+  warnings (`.quotient/forms/{read,write}`, `.quotient/result-*`,
+  `.doctrine/state/slice/012/scratch/sym/...`).
+- `npx eslint . --max-warnings 0` → clean, 0 errors.
+- `npx tsc --noEmit` → exit 0.
+- `npx vitest run test/daemon.test.ts test/protocol.test.ts test/render.test.ts`
+  → 399 passed. VT keywords present: `requestId`, `hostContext` and
+  `unanswered` in `test/daemon.test.ts`; `requestId` and `hostContext` in
+  `test/protocol.test.ts`.
+- `npx vitest run` → 4599 passed, 8 failed, 119 files. The 8 are the
+  established jail baseline: `test/room-behind.test.ts` (1) and
+  `test/runner/project-context-probe.test.ts` (7) fake-git timeout cases, the
+  same two files and tests reproduced from a pristine `git archive HEAD` export
+  in PHASE-02. Not a regression; nothing disabled or skipped.
+- Coverage threshold (DEC-053, lines ≥ 85): **unrun, not passed** — vitest emits
+  no table while the suite exits non-zero on out-of-scope jail failures.
+- `just ert` / `just smoke`: host-only (`emacs` absent), unrun; PHASE-06/07 owe
+  them.
+
+Residual risks handed to audit (not expanded here):
+
+- EX-2 "retries bind to the original profile and conversation": same-conversation
+  retry evidence exists (`done` and both `unanswered-*` same-id tests; the
+  admission frame names the bound conversation and the daemon's profile). The
+  daemon passes the id to the conversation it is bound to, and pi-durable
+  deduplicates per conversation (README), so a reused id on another
+  conversation is an independent submission — but no test in this slice proves
+  that cross-conversation case. Recorded, not added.
+- The no-adjacency / no-atomic-withdrawal limitation lives in the design, in
+  `src/daemon.ts` comments and in the render label (`[context] host context:
+  …`), but nothing operator-facing says a note is not atomic with the message
+  that followed it; a terminal transcript can still visually suggest adjacency.
+  PHASE-06/07 documentation owes that caveat.
+- A stream that closes without a later binding does not itself invalidate the
+  ledger; any later context-bearing submission must arrive over a new binding,
+  which does. Reasoned, not directly tested.
+- Overflow-snapshot invalidation has no dedicated test (forcing an overflow in
+  this harness is not cheap); the initial-snapshot path is exercised by every
+  attach and its binding invalidation.
+- A queued note withdrawn by a path other than this daemon's abort/compact (for
+  example another writer's reset) is not observed as a withdrawal; PHASE-05's
+  settlement/status observation may widen this.
+- `biome check` (not the project gate) still reports two pre-existing
+  `noControlCharactersInRegex` diagnostics at `test/daemon.test.ts` (the PHASE-04
+  core's control-character assertion) and a FIXABLE organize-imports assist on
+  the test file; `biome format .` is clean, and bracket access is required by
+  `noPropertyAccessFromIndexSignature`.
+
+Run accounting: one native pi worker (`ed9e24f9-20fc-4c7f-9edb-80e42cb7026c`,
+configured model inherited, no Quotient, no worktree), US$0.1131, roughly eight
+minutes, TDD red→green in one pass with two self-caught lint/type regressions
+(dot versus bracket index access, switch exhaustiveness) fixed before handback.
+The seat re-ran every gate, read both source diffs and all six tests, confirmed
+no test was deleted or weakened (`test/daemon.test.ts` is +242/−0), committed
+explicit paths, and transitioned the phase.
