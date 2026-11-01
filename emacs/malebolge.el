@@ -116,6 +116,11 @@
 A queue frame is at most 131072 bytes, so anything larger is not a
 record this client can trust.")
 
+(defconst malebolge--stderr-buffer-name " *malebolge-attach-stderr*"
+  "Buffer that collects the attach client's standard error.
+Leading space: hidden from `list-buffers'.  Nothing here is ever a
+record; standard error is diagnostics only.")
+
 (defconst malebolge--digest-prefix "SL013/1\n"
   "The digest's version line, before its three length-prefixed fields.")
 
@@ -130,7 +135,8 @@ Keys: `:process'; `:phase', one of `starting', `ready' and `failed';
 `:startup', the diagnostics buffered before `hello'; `:buffer', the
 incomplete record; `:pending', the tracked submissions; `:revision';
 `:target', `(PROFILE . CONVERSATION)' once a record names it;
-`:generation'; and `:timer'.")
+`:generation'; `:stderr', the pipe collecting the client's standard
+error or nil; and `:timer'.")
 
 (defvar malebolge--last-report nil
   "The last thing this client told the operator about a submission.")
@@ -670,20 +676,99 @@ revision at or below the applied one is stale."
     (when (timerp timer) (cancel-timer timer))
     (malebolge--set-state :timer nil)))
 
+(defun malebolge--collect-stderr (process chunk)
+  "Append CHUNK to PROCESS's buffer: the attach client's standard error.
+Standard error is diagnostics, never a record channel, so nothing
+inserted here is ever parsed."
+  (let ((buffer (process-buffer process)))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (goto-char (point-max))
+        (insert chunk)))))
+
+(defun malebolge--start-client (buffer arguments)
+  "Start `malebolge-attach-command' plus ARGUMENTS as BUFFER's process.
+Return `(PROCESS . STDERR)': PROCESS's standard output is the framed
+record channel, and STDERR is a pipe whose buffer collects the
+client's standard error.  The child gets pipes rather than a pty, so
+`[status]' notices and skew explanations cannot arrive on the record
+channel at all."
+  (let ((errors (get-buffer-create malebolge--stderr-buffer-name)))
+    (with-current-buffer errors
+      (let ((inhibit-read-only t)) (erase-buffer)))
+    (let* ((stderr (make-pipe-process :name "malebolge-attach-stderr"
+                                      :buffer errors
+                                      :filter #'malebolge--collect-stderr
+                                      :sentinel #'ignore
+                                      :noquery t))
+           (process nil))
+      (condition-case err
+          (setq process
+                (make-process :name "malebolge"
+                              :buffer buffer
+                              :command (append malebolge-attach-command
+                                               arguments)
+                              :filter #'malebolge--receive
+                              :sentinel #'malebolge--sentinel
+                              :stderr stderr
+                              :connection-type 'pipe
+                              :noquery t))
+        (error
+         (when (process-live-p stderr) (delete-process stderr))
+         (when (buffer-live-p errors) (kill-buffer errors))
+         (signal (car err) (cdr err))))
+      (cons process stderr))))
+
+(defun malebolge--stderr-text ()
+  "The client's standard error so far, as diagnostics text.
+Controls are shown, never interpreted.  Empty when the client wrote
+nothing, or when this attachment has no stderr pipe."
+  (let* ((stderr (malebolge--state :stderr))
+         (buffer (and (processp stderr) (process-buffer stderr))))
+    (when (and (processp stderr) (process-live-p stderr))
+      ;; The client may have exited only just now: its last line can still
+      ;; be in flight, so give the pipe one bounded chance to deliver it.
+      (accept-process-output stderr 0.05))
+    (if (not (buffer-live-p buffer))
+        ""
+      (with-current-buffer buffer
+        (malebolge--escape (buffer-substring-no-properties
+                            (point-min) (point-max)))))))
+
+(defun malebolge--startup-diagnostics ()
+  "What the client said instead of a hello record: stdout, then stderr."
+  (let ((out (string-trim (or (malebolge--state :startup) "")))
+        (err (string-trim (malebolge--stderr-text))))
+    (cond ((string-empty-p out) err)
+          ((string-empty-p err) out)
+          (t (concat out "\n" err)))))
+
+(defun malebolge--diagnostic-lines (text)
+  "Diagnostic transcript lines for TEXT, prefixed once per line."
+  (mapcar (lambda (line) (concat "  " line))
+          (split-string (string-trim text) "\n" t)))
+
+(defun malebolge--client-said-lines ()
+  "Diagnostic transcript lines for whatever the client left on stderr.
+Empty when there is nothing to say; these lines are attributed to the
+client, so they are never mistaken for the daemon's own words."
+  (let ((text (string-trim (malebolge--stderr-text))))
+    (if (string-empty-p text)
+        nil
+      (append (list "the client said:")
+              (malebolge--diagnostic-lines text)))))
+
 (defun malebolge--startup-failure-lines (reason diagnostics)
   "The transcript lines a startup failure shows for REASON and DIAGNOSTICS."
   (let ((lines (list (format "malebolge-attach did not start the framed \
 protocol: %s" reason)
                      (concat "update malebolge-attach and restart the daemon so it "
                              "supports --emacs-v1; the draft is kept"))))
-    (when (and (stringp diagnostics)
-               (not (string-empty-p (string-trim diagnostics))))
-      (setq lines (append lines
-                          (list "the client said:")
-                          (mapcar (lambda (line) (concat "  " line))
-                                  (split-string (string-trim diagnostics)
-                                                "\n" t)))))
-    lines))
+    (if (string-empty-p (string-trim (or diagnostics "")))
+        lines
+      (append lines
+              (list "the client said:")
+              (malebolge--diagnostic-lines diagnostics)))))
 
 (defun malebolge--stop (reason lines)
   "End this framed attachment for REASON, showing LINES and keeping copies."
@@ -693,23 +778,30 @@ protocol: %s" reason)
     (malebolge--mark-unresolved-unknown)
     (malebolge--show-queue-unavailable reason)
     (malebolge--set-state :buffer "")
-    (let ((process (malebolge--state :process)))
+    (let* ((process (malebolge--state :process))
+           (stderr (malebolge--state :stderr))
+           (errors (and (processp stderr) (process-buffer stderr))))
       (malebolge--set-state :process nil)
-      (when (process-live-p process) (delete-process process)))
+      (malebolge--set-state :stderr nil)
+      (when (process-live-p process) (delete-process process))
+      (when (and (processp stderr) (process-live-p stderr))
+        (delete-process stderr))
+      (when (buffer-live-p errors) (kill-buffer errors)))
     (dolist (line lines) (malebolge--insert-status line))
     (malebolge--report "%s" reason)))
 
 (defun malebolge--fail (reason)
   "Stop the attachment for REASON: a malformed record, or a lost queue."
   (malebolge--stop reason
-                   (list (format "the attachment stopped: %s" reason)
-                         "no further outcome will arrive; retained texts are kept")))
+                   (append (list (format "the attachment stopped: %s" reason)
+                                 "no further outcome will arrive; retained texts are kept")
+                           (malebolge--client-said-lines))))
 
 (defun malebolge--fail-startup (reason)
   "Stop the attachment because the client never started, for REASON."
   (malebolge--stop reason
                    (malebolge--startup-failure-lines
-                    reason (malebolge--state :startup))))
+                    reason (malebolge--startup-diagnostics))))
 
 (defun malebolge--startup-expired (process generation)
   "Stop an attachment that never got its hello: PROCESS, GENERATION."
@@ -729,26 +821,37 @@ protocol: %s" reason)
          (malebolge--fail-startup "the attach client exited before its hello record"))
         ('ready
          (if (string-empty-p (malebolge--state :buffer))
-             ;; A clean end writes no status line: the transcript simply
-             ;; stops, the queue says it is unavailable, and the operator is
-             ;; told with a message rather than a line they might mistake
-             ;; for the daemon's own output.
+             ;; A clean end adds no line of the daemon's own: the transcript
+             ;; simply stops, the queue says it is unavailable, and the
+             ;; operator is told with a message.  Anything the client left
+             ;; on stderr is still shown, attributed to the client, so a
+             ;; handed-back skew refusal is not silence.
              (malebolge--stop
-              "the attachment ended, so no further outcome will arrive" nil)
+              "the attachment ended, so no further outcome will arrive"
+              (malebolge--client-said-lines))
            (malebolge--fail
             "the attachment ended with an incomplete final record")))))))
 
-(defun malebolge--begin (process)
-  "Start framing PROCESS's output as the attached `--emacs-v1' client."
+(defun malebolge--begin (process &optional stderr)
+  "Start framing PROCESS's output as the attached `--emacs-v1' client.
+STDERR is the pipe collecting the client's standard error, or nil when
+this attachment has none."
   (setq malebolge--last-report nil)
   (let ((generation (1+ (or (plist-get malebolge--attachment :generation) 0))))
     (setq malebolge--attachment
-          (list :process process :phase 'starting :startup "" :buffer ""
-                :pending nil :revision nil :target nil
-                :generation generation :timer nil))
+          (list :process process :stderr stderr :phase 'starting
+                :startup "" :buffer "" :pending nil :revision nil
+                :target nil :generation generation :timer nil))
     (malebolge--show-queue-unavailable "this attachment has shown no queue yet")
     (set-process-filter process #'malebolge--receive)
     (set-process-sentinel process #'malebolge--sentinel)
+    (let ((buffer (process-buffer process)))
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer
+          (goto-char (point-max))
+          ;; `comint-exec' would do this; the transcript is started with
+          ;; `make-process' now, so the process mark is set here instead.
+          (set-marker (process-mark process) (point)))))
     (malebolge--set-state
      :timer (run-at-time malebolge-startup-timeout nil
                          (apply-partially #'malebolge--startup-expired
@@ -1030,24 +1133,22 @@ somewhere else."
       ;; snapshot can arrive, so the snapshot fills it once.
       (let ((inhibit-read-only t))
         (with-current-buffer buffer (erase-buffer)))
-      (condition-case err
-          (apply #'make-comint-in-buffer "malebolge" buffer
-                 (car malebolge-attach-command) nil
-                 (append (cdr malebolge-attach-command)
-                         (malebolge--attach-arguments target)))
-        (error
-         (if target
-             (user-error "malebolge: cannot attach to %s: %s"
-                         (malebolge--target-label target)
-                         (error-message-string err))
-           (let ((inhibit-read-only t))
-             (with-current-buffer buffer
-               (insert (format "[status] cannot start %s: %s\n"
-                               (car malebolge-attach-command)
-                               (error-message-string err))))))))
-      (let ((process (get-buffer-process buffer)))
-        (when process
-          (malebolge--begin process))))
+      (let ((started nil))
+        (condition-case err
+            (setq started (malebolge--start-client
+                           buffer (malebolge--attach-arguments target)))
+          (error
+           (if target
+               (user-error "malebolge: cannot attach to %s: %s"
+                           (malebolge--target-label target)
+                           (error-message-string err))
+             (let ((inhibit-read-only t))
+               (with-current-buffer buffer
+                 (insert (format "[status] cannot start %s: %s\n"
+                                 (car malebolge-attach-command)
+                                 (error-message-string err))))))))
+        (when (car-safe started)
+          (malebolge--begin (car started) (cdr started)))))
     buffer))
 
 ;;;###autoload

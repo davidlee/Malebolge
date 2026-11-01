@@ -124,6 +124,11 @@ old and new processes are read from one place."
   "Kill the attachment's buffers, process, timer and state."
   (when (fboundp 'malebolge--cancel-startup-timer)
     (malebolge--cancel-startup-timer))
+  (let* ((stderr (plist-get malebolge--attachment :stderr))
+         (errors (and (processp stderr) (process-buffer stderr))))
+    (when (and (processp stderr) (process-live-p stderr))
+      (delete-process stderr))
+    (when (buffer-live-p errors) (kill-buffer errors)))
   (setq malebolge--attachment nil)
   (dolist (name (list malebolge-buffer-name malebolge-draft-buffer-name
                       malebolge-queue-buffer-name))
@@ -153,10 +158,10 @@ created by `malebolge-attach' against the fake process."
      (unwind-protect
          (progn
            (malebolge-test--reset)
-           (cl-letf (((symbol-function 'make-comint-in-buffer)
-                      (lambda (_name buffer &rest _args)
+           (cl-letf (((symbol-function 'malebolge--start-client)
+                      (lambda (buffer _arguments)
                         (with-current-buffer buffer
-                          (malebolge-test--make-fake)))))
+                          (cons (malebolge-test--make-fake) nil)))))
              (malebolge-attach))
            (setq transcript (get-buffer malebolge-buffer-name)
                  draft (and draft-buffer-name (get-buffer draft-buffer-name)))
@@ -700,10 +705,11 @@ Only a window whose point is at the end follows output."
     (malebolge-test--insert-draft "keep me")
     (delete-process (get-buffer-process transcript))
     (let ((seen nil))
-      (cl-letf (((symbol-function 'make-comint-in-buffer)
-                 (lambda (_name buffer &rest _args)
+      (cl-letf (((symbol-function 'malebolge--start-client)
+                 (lambda (buffer _arguments)
                    (setq seen (with-current-buffer buffer (buffer-string)))
-                   (with-current-buffer buffer (malebolge-test--make-fake)))))
+                   (with-current-buffer buffer
+                     (cons (malebolge-test--make-fake) nil)))))
         (malebolge-attach))
       (should seen)
       (should (equal "" seen)))
@@ -719,7 +725,7 @@ Only a window whose point is at the end follows output."
     (malebolge-test--feed "old snapshot\n")
     (malebolge-test--insert-draft "survives")
     (delete-process (get-buffer-process transcript))
-    (cl-letf (((symbol-function 'make-comint-in-buffer)
+    (cl-letf (((symbol-function 'malebolge--start-client)
                (lambda (&rest _)
                  (signal 'file-missing '("Opening process input file" "nope")))))
       (malebolge-attach))
@@ -836,10 +842,11 @@ and the messages from `malebolge-test--messages'."
 (defun malebolge-test--started-args (thunk)
   "Run THUNK, returning the argv the attach client was started with."
   (let (started)
-    (cl-letf (((symbol-function 'make-comint-in-buffer)
-               (lambda (_name buffer _program _startfile &rest switches)
-                 (setq started switches)
-                 (with-current-buffer buffer (malebolge-test--make-fake t)))))
+    (cl-letf (((symbol-function 'malebolge--start-client)
+               (lambda (buffer arguments)
+                 (setq started arguments)
+                 (with-current-buffer buffer
+                   (cons (malebolge-test--make-fake t) nil)))))
       (funcall thunk))
     started))
 
@@ -940,11 +947,12 @@ The client stays attached and the draft survives untouched."
         "7\tdefault\tfaux/faux-1"
       (let (quit-before-attach started)
         (malebolge-test--with-fast-detach
-          (cl-letf (((symbol-function 'make-comint-in-buffer)
-                     (lambda (_name buffer _program _startfile &rest switches)
+          (cl-letf (((symbol-function 'malebolge--start-client)
+                     (lambda (buffer arguments)
                        (setq quit-before-attach (malebolge-test--capture-bytes)
-                             started switches)
-                       (with-current-buffer buffer (malebolge-test--make-fake t)))))
+                             started arguments)
+                       (with-current-buffer buffer
+                         (cons (malebolge-test--make-fake t) nil)))))
             (malebolge-attach '(4))))
         (should (equal '("--conversation" "7" "--emacs-v1") started))
         (should (string-match-p "\"quit\"" (or quit-before-attach "")))))))
@@ -1012,7 +1020,7 @@ the client starts with the bare id it names."
         "7\tdefault\tfaux/faux-1"
       (malebolge-test--feed "old conversation\n")
       (malebolge-test--with-fast-detach
-        (cl-letf (((symbol-function 'make-comint-in-buffer)
+        (cl-letf (((symbol-function 'malebolge--start-client)
                    (lambda (&rest _)
                      (signal 'error '("no conversation 7")))))
           (let ((failure (should-error (malebolge-attach '(4)) :type 'user-error)))
@@ -1234,10 +1242,10 @@ Choosing a ref writes --set-topic NAME --model REF and says so."
 (defun malebolge-test--attach-raw ()
   "Attach to a fake process and leave the attachment in its startup phase."
   (let ((malebolge-attach-command (list "true")))
-    (cl-letf (((symbol-function 'make-comint-in-buffer)
-               (lambda (_name buffer &rest _args)
+    (cl-letf (((symbol-function 'malebolge--start-client)
+               (lambda (buffer _arguments)
                  (with-current-buffer buffer
-                   (malebolge-test--make-fake)))))
+                   (cons (malebolge-test--make-fake) nil)))))
       (malebolge-attach))))
 
 (defun malebolge-test--queue-record (revision rows &optional conversation state)
@@ -1299,6 +1307,79 @@ STATE defaults to \"ok\"."
           (should (string-match-p "usage: malebolge-attach" text)))
         (should (equal "keep me" (malebolge-test--draft-text)))
         (should (string-match-p "was not a hello" malebolge--last-report)))
+    (malebolge-test--reset)))
+
+(ert-deftest malebolge-stderr-is-captured-apart-from-the-record-channel ()
+  "A client's standard error is never parsed as a record.
+A real child writes a record-shaped line on its standard error and then
+blocks on stdin: standard output's hello alone makes the channel ready,
+the transcript stays empty, and the line is kept as diagnostics."
+  (unwind-protect
+      (progn
+        (malebolge-test--reset)
+        (let ((malebolge-attach-command
+               (list "sh" "-c"
+                     "printf '[status] connected\\n' >&2; exec cat")))
+          (malebolge-attach))
+        (let ((transcript (get-buffer malebolge-buffer-name)))
+          (malebolge-test--deliver transcript (concat malebolge-test--hello "\n"))
+          (let ((deadline (+ (float-time) 5)))
+            (while (and (not (string-match-p "connected"
+                                             (malebolge--stderr-text)))
+                        (< (float-time) deadline))
+              (accept-process-output nil 0.05)))
+          (should (eq 'ready (malebolge--state :phase)))
+          (should (string-match-p "connected" (malebolge--stderr-text)))
+          (should (equal "" (with-current-buffer transcript (buffer-string))))))
+    (malebolge-test--reset)))
+
+(ert-deftest malebolge-startup-failure-shows-the-clients-stderr ()
+  "The executable-skew case of smoke check 9, with the streams apart.
+Usage on standard error and no hello is reported with that text, and the
+draft is kept."
+  (unwind-protect
+      (progn
+        (malebolge-test--reset)
+        (let ((malebolge-attach-command
+               (list "sh" "-c"
+                     "printf 'usage: malebolge-attach [--emacs]\\n' >&2; exit 2")))
+          (with-current-buffer (get-buffer-create malebolge-draft-buffer-name)
+            (insert "keep me"))
+          (malebolge-attach)
+          (let ((deadline (+ (float-time) 5)))
+            (while (and (not (eq 'failed (malebolge--state :phase)))
+                        (< (float-time) deadline))
+              (accept-process-output nil 0.05)))
+          (should (eq 'failed (malebolge--state :phase)))
+          (let ((text (with-current-buffer (get-buffer malebolge-buffer-name)
+                        (buffer-string))))
+            (should (string-match-p "did not start the framed protocol" text))
+            (should (string-match-p "usage: malebolge-attach" text)))
+          (should (equal "keep me" (malebolge-test--draft-text)))))
+    (malebolge-test--reset)))
+
+(ert-deftest malebolge-a-stop-shows-stderr-as-the-clients-words ()
+  "After hello, standard error is still shown, attributed to the client.
+A client that refuses the daemon's capability leaves one line on stderr;
+the transcript says who said it, so it is not read as daemon text."
+  (unwind-protect
+      (progn
+        (malebolge-test--reset)
+        (let ((malebolge-attach-command
+               (list "sh" "-c"
+                     (concat "printf '{\"type\":\"hello\",\"mode\":"
+                             "\"emacs-v1\",\"protocol\":\"sl013-v1\"}\\n'; "
+                             "printf 'the daemon is too old for sl013-v1\\n' >&2; "
+                             "sleep 0.2; exit 1"))))
+          (malebolge-attach)
+          (let ((deadline (+ (float-time) 5)))
+            (while (and (not (eq 'failed (malebolge--state :phase)))
+                        (< (float-time) deadline))
+              (accept-process-output nil 0.05)))
+          (let ((text (with-current-buffer (get-buffer malebolge-buffer-name)
+                        (buffer-string))))
+            (should (string-match-p "the client said:" text))
+            (should (string-match-p "too old for sl013-v1" text)))))
     (malebolge-test--reset)))
 
 (ert-deftest malebolge-missing-hello-times-out ()
