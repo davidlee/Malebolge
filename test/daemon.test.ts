@@ -13,11 +13,14 @@ import {
   type AgentEventStream,
   type Conversation,
   type ConversationId,
+  type ConversationView,
   type EntryRecord,
   type JsonObject,
   MemoryStorage,
   type Submission,
   type SubmissionRecord,
+  type WatchEnd,
+  type WatchHandle,
 } from "@earendil-works/pi-durable";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { context } from "../src/context.ts";
@@ -33,17 +36,24 @@ import { type Daemon, serve } from "../src/daemon.ts";
 import { isRecord, type JsonRecord } from "../src/json.ts";
 import { refOf } from "../src/models.ts";
 import { encodeLine } from "../src/ndjson.ts";
-import type {
-  AdmissionMessage,
-  ConversationsMessage,
-  TopicSummary,
-  TopicsMessage,
+import {
+  type AdmissionMessage,
+  type ConversationsMessage,
+  QUEUE_FRAME_BYTES,
+  QUEUE_PREVIEW_CHARS,
+  QUEUE_ROWS,
+  type QueueMessage,
+  type QueueRow,
+  type TopicSummary,
+  type TopicsMessage,
 } from "../src/protocol.ts";
 import { type Printable, toPrintable } from "../src/render.ts";
 import { registryOf } from "../src/registry.ts";
 import { satanTools } from "../src/satan-tools.ts";
 import { callerOrigin } from "../src/threads/admission.ts";
 import type { Origin } from "../src/threads/origin.ts";
+import { POST_KIND } from "../src/threads/task.ts";
+import { WAKE_KIND } from "../src/wake/task.ts";
 import {
   type FakeTool,
   fakeMcpServer,
@@ -1474,6 +1484,23 @@ describe("daemon", () => {
   const submissionOf = (requestId: string): Promise<SubmissionRecord | undefined> =>
     test.harness.commit((tx) => tx.submissionByRequest(test.root.id, requestId), context);
 
+  /** The daemon over `seam`: a test's one injected answer, over a real harness. */
+  const serveSeam = async (seam: Conversations): Promise<void> => {
+    daemon = await serve({
+      socketPath,
+      conversations: Promise.resolve(seam),
+      beforeInput: noGate,
+      orientation: noOrientation,
+      modelRefs: () => FAUX_CATALOG.refs(),
+    });
+  };
+
+  /** The real conversations, with every opened conversation passing through `wrap`. */
+  const wrapping = (wrap: (conversation: Conversation) => Conversation): Conversations => {
+    const api = conversations(test, DEFAULTS, "host", FAUX_CATALOG);
+    return { ...api, open: async (target) => wrap(await api.open(target)) };
+  };
+
   describe("SL-013 PHASE-02 negotiation and request identity", () => {
     const operatorEntries = async (): Promise<readonly unknown[]> =>
       (await test.root.entries({}, 50, undefined, context)).items.filter(
@@ -1868,23 +1895,6 @@ describe("daemon", () => {
       return frame;
     };
 
-    /** The daemon over `seam`: a test's one injected answer, over a real harness. */
-    const serveSeam = async (seam: Conversations): Promise<void> => {
-      daemon = await serve({
-        socketPath,
-        conversations: Promise.resolve(seam),
-        beforeInput: noGate,
-        orientation: noOrientation,
-        modelRefs: () => FAUX_CATALOG.refs(),
-      });
-    };
-
-    /** The real conversations, with every opened conversation passing through `wrap`. */
-    const wrapping = (wrap: (conversation: Conversation) => Conversation): Conversations => {
-      const api = conversations(test, DEFAULTS, "host", FAUX_CATALOG);
-      return { ...api, open: async (target) => wrap(await api.open(target)) };
-    };
-
     /** A real conversation whose note writes fail: the note outcome is not established. */
     const noteFailing = (conversation: Conversation): Conversation =>
       new Proxy(conversation, {
@@ -1986,7 +1996,7 @@ describe("daemon", () => {
       const bravo = { content: "bravo", mode: "followUp", hostContext: "/tmp/b" } as const;
       const bravoId = requestIdFor(bravo);
       client.send({ type: "input", ...bravo, requestId: bravoId });
-      const [admission] = await admissionsAwaiting(client, bravoId);
+      await admissionsAwaiting(client, bravoId);
       await vi.waitFor(async () => {
         expect(await notes()).toHaveLength(2);
         expect(await inputs()).toHaveLength(2);
@@ -2020,9 +2030,10 @@ describe("daemon", () => {
       expect(operator.kind).toBe("pi.user");
       expect(entryText(operator)).toBe("bravo");
       expect(await submissionOf(bravoId)).toBeDefined();
-      // One admission per operator submission: the notes added none, so revisions are 1 and 2.
-      expect(admission.revision).toBe(2);
-      expect(admissionFrames(client).map((frame) => frame.revision)).toEqual([1, 2]);
+      // One admission per operator submission: the notes added none. The queue shares this
+      // connection's one revision sequence, so the later admission is still the later revision.
+      const [alphaAdmission, bravoAdmission] = admissionFrames(client);
+      expect(bravoAdmission?.revision).toBeGreaterThan(alphaAdmission?.revision ?? 0);
     });
 
     it("sends an explicit clear as a note with a null path, and does not repeat it", async () => {
@@ -2160,7 +2171,9 @@ describe("daemon", () => {
         expect(placed.profile).toBe("host");
         expect(placed.conversation).toBe(test.root.id);
         expect(queued.conversation).toBe(test.root.id);
-        expect([placed.revision, queued.revision]).toEqual([1, 2]);
+        // One increasing sequence per connection: the queue shares it, so a snapshot can sit
+        // between two admissions, and each admission's revision is still the later one.
+        expect(queued.revision).toBeGreaterThan(placed.revision);
         expect((await submissionOf(bravoId))?.status).toBe("queued");
 
         // Once the held run lets go, the queued input is placed and answered.
@@ -2324,7 +2337,9 @@ describe("daemon", () => {
       const [refused] = await admissionsAwaiting(client, requestId);
       expect(refused.status).toBe("refused");
       expect(refused.conversation).toBe(test.root.id);
-      expect(refused.revision).toBe(1);
+      // Still correlated: a refusal carries this connection's next revision. The queue snapshot
+      // the grant opened took the first one, so an admission's is always past it.
+      expect(refused.revision).toBeGreaterThan(0);
       // Nothing crossed to pi-durable: no submission, no note, no `pi.user` entry.
       expect(await submissionOf(requestId)).toBeUndefined();
       expect(await inputs()).toHaveLength(0);
@@ -2692,6 +2707,469 @@ describe("daemon", () => {
           entry: operator.id,
           kind: "human",
         });
+      });
+    });
+  });
+
+  // SL-013 PHASE-05 (VT-1): the queue projection. A granted connection watches the public
+  // conversation view and receives one complete replacement frame per changed projection:
+  // stable submission ids, actors read from entry metadata, escaped bounded previews. What
+  // the daemon cannot read is `unavailable`, never an empty queue.
+  describe("SL-013 PHASE-05 queue projection and withdrawal recovery", () => {
+    /** The answer every unheld model call gets; unused scripted answers are harmless. */
+    const answer: FauxResponseFactory = () => fauxAssistantMessage([fauxText("ok")]);
+
+    /** A stopped watch's terminal result: what a fabricated handle reports when it stops. */
+    const STOPPED: WatchEnd = { reason: "stopped" };
+
+    /** The vocabulary a frame's own fields are read against: a value outside one is not a frame. */
+    const isMode = (value: unknown): value is QueueRow["mode"] =>
+      value === "steer" || value === "followUp";
+
+    const isActor = (value: unknown): value is QueueRow["actor"] =>
+      value === "user" || value === "thread" || value === "wake" || value === "unknown";
+
+    const isProfile = (value: unknown): value is QueueMessage["profile"] =>
+      value === "room" || value === "host";
+
+    const isState = (value: unknown): value is QueueMessage["state"] =>
+      value === "ok" || value === "unavailable";
+
+    /** A conversation or revision as a frame carries it: a positive integer. */
+    const isIdentifier = (value: unknown): value is number =>
+      typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+
+    /** Whether `value` is a queue frame on the wire: the discriminator no reader is needed for. */
+    const isQueueFrame = (value: unknown): value is JsonRecord & { type: "queue" } => {
+      const { type } = isRecord(value) ? value : {};
+      return type === "queue";
+    };
+
+    /** A queue row as the daemon wrote it, read strictly: a wire value, never an assumption. */
+    const queueRow = (value: unknown): QueueRow => {
+      const row = isRecord(value) ? value : {};
+      const { submission, mode, actor, text, textTruncated } = row;
+      if (
+        typeof submission !== "number" ||
+        !isMode(mode) ||
+        !isActor(actor) ||
+        typeof text !== "string" ||
+        typeof textTruncated !== "boolean"
+      ) {
+        throw new Error(`not a queue row: ${JSON.stringify(value)}`);
+      }
+      return { submission, mode, actor, text, textTruncated };
+    };
+
+    /** A queue frame as the daemon wrote it, read strictly: every field, and every row. */
+    const queueOf = (value: unknown): QueueMessage => {
+      if (!isQueueFrame(value)) {
+        throw new Error(`not a queue frame: ${JSON.stringify(value)}`);
+      }
+      const { profile, conversation, revision, state, rows, truncated } = value;
+      if (
+        !isProfile(profile) ||
+        !isIdentifier(conversation) ||
+        !isIdentifier(revision) ||
+        !isState(state) ||
+        typeof truncated !== "boolean" ||
+        !Array.isArray(rows)
+      ) {
+        throw new Error(`not a queue frame: ${JSON.stringify(value)}`);
+      }
+      return {
+        type: "queue",
+        profile,
+        conversation,
+        revision,
+        state,
+        rows: rows.map(queueRow),
+        truncated,
+      };
+    };
+
+    /** Every queue frame `client` received, in arrival order. */
+    const queueFrames = (client: LineClient<unknown>): QueueMessage[] =>
+      client.received().filter(isQueueFrame).map(queueOf);
+
+    /** Waits until `client` holds a queue frame `match` accepts, and answers with the last one. */
+    const queueAwaiting = async (
+      client: LineClient<unknown>,
+      match: (frame: QueueMessage) => boolean,
+    ): Promise<QueueMessage> => {
+      await vi.waitFor(() => {
+        expect(queueFrames(client).filter(match)).not.toEqual([]);
+      });
+      const last = queueFrames(client).filter(match).at(-1);
+      if (last === undefined) {
+        throw new Error("no queue frame matched");
+      }
+      return last;
+    };
+
+    /**
+     * A real conversation whose public view watch is `watch`: a Proxy, so every other member
+     * still reaches the real conversation and only the projection boundary is a test's.
+     */
+    const viewing = (
+      conversation: Conversation,
+      watch: () => Promise<WatchHandle<ConversationView>>,
+    ): Conversation =>
+      new Proxy(conversation, {
+        get(target, key): unknown {
+          if (key === "watch") {
+            return watch;
+          }
+          const member: unknown = Reflect.get(target, key);
+          return typeof member === "function" ? member.bind(target) : member;
+        },
+      });
+
+    /** A handle a test fabricates: the daemon's projection boundary is what it exercises. */
+    const fakeWatch = (
+      value: ConversationView,
+      onStop?: () => void,
+    ): WatchHandle<ConversationView> => ({
+      value,
+      start: (): void => undefined,
+      stop: (): Promise<WatchEnd> => {
+        onStop?.();
+        return Promise.resolve(STOPPED);
+      },
+      closed: Promise.resolve(STOPPED),
+    });
+
+    /** The real view of the root conversation's value, as a fabricated handle may reuse it. */
+    const realView = async (): Promise<ConversationView> => {
+      const watch = await test.root.watch(context);
+      const { value } = watch;
+      await watch.stop();
+      return value;
+    };
+
+    /** The view of `value` with its inbox replaced by `inbox`: a document this code cannot read. */
+    const withInbox = (value: ConversationView, inbox: JsonObject): ConversationView => ({
+      ...value,
+      docs: { ...value.docs, "pi.inbox": inbox },
+    });
+
+    /**
+     * A negotiated attach whose conversation is busy: the `alpha` run is held, so every input
+     * submitted behind it stays in `pi.inbox` for the projection to show.
+     */
+    const busyAttach = async (): Promise<{
+      client: LineClient<Printable>;
+      release: () => void;
+    }> => {
+      const entered = Promise.withResolvers<undefined>();
+      const release = Promise.withResolvers<undefined>();
+      test.faux.setResponses([
+        heldTurn(() => {
+          entered.resolve(undefined);
+        }, release.promise),
+        ...Array.from({ length: 12 }, () => answer),
+      ]);
+      const { client } = await negotiatedAttach();
+      const alpha = { content: "alpha", mode: "followUp" } as const;
+      client.send({ type: "input", ...alpha, requestId: requestIdFor(alpha) });
+      await entered.promise; // alpha's entry is placed and its run is held
+      return {
+        client,
+        release: (): void => {
+          release.resolve(undefined);
+        },
+      };
+    };
+
+    /** One input queued on the conversation itself: the producers the daemon does not route. */
+    const queueInput = async (
+      content: string,
+      extra: {
+        whenBusy?: "steer" | "followUp";
+        requestId?: string;
+        entry?: { kind: string; data?: JsonObject[string] };
+      } = {},
+    ): Promise<void> => {
+      await test.root.submit(
+        {
+          type: "input",
+          content,
+          whenBusy: extra.whenBusy ?? "followUp",
+          ...(extra.requestId === undefined ? {} : { requestId: extra.requestId }),
+          ...(extra.entry === undefined ? {} : { entry: extra.entry }),
+        },
+        context,
+      );
+    };
+
+    it("projects a populated inbox with stable ids and entry-kind actors", async () => {
+      await start();
+      const busy = await busyAttach();
+      const { client } = busy;
+      try {
+        // A note and the input it came with: the note queues as a write of context and the
+        // input behind it as the human one.
+        const contextual = {
+          content: "human one",
+          mode: "steer",
+          hostContext: "/tmp/host",
+        } as const;
+        client.send({ type: "input", ...contextual, requestId: requestIdFor(contextual) });
+        await queueAwaiting(client, (frame) => frame.rows.some((row) => row.text === "human one"));
+
+        // A thread post and a wake are the other queued producers; a second human input
+        // covers the mode the daemon's own submission does not ask for.
+        await queueInput("posted by a thread", {
+          whenBusy: "steer",
+          requestId: "post:1",
+          entry: { kind: POST_KIND, data: { conversation: 1 } },
+        });
+        await queueInput("woken up", {
+          whenBusy: "followUp",
+          requestId: "wake:1",
+          entry: { kind: WAKE_KIND, data: { n: 1 } },
+        });
+        await queueInput("human steer", { whenBusy: "steer", requestId: "operator:2" });
+        const frame = await queueAwaiting(client, (candidate) => candidate.rows.length === 4);
+
+        expect(frame).toMatchObject({ state: "ok", truncated: false, conversation: test.root.id });
+        expect(frame.rows.map((row) => row.text)).toEqual([
+          "human one",
+          "posted by a thread",
+          "woken up",
+          "human steer",
+        ]);
+        expect(frame.rows.map((row) => row.actor)).toEqual(["user", "thread", "wake", "user"]);
+        // The daemon's own submission carries no queue mode, so pi-durable queued it as a
+        // follow-up; a producer that asks for a steer is reported as one.
+        expect(frame.rows.map((row) => row.mode)).toEqual([
+          "followUp",
+          "steer",
+          "followUp",
+          "steer",
+        ]);
+
+        // Every row is a submission the store still reports as queued, in submission order.
+        const inspection = await test.harness.inspect(context);
+        const queued = new Map(inspection.submissions.map((record) => [String(record.id), record]));
+        for (const row of frame.rows) {
+          expect(queued.get(String(row.submission))?.status).toBe("queued");
+        }
+        expect(frame.rows.map((row) => row.submission)).toEqual(
+          [...frame.rows.map((row) => row.submission)].sort((a, b) => a - b),
+        );
+        // The queued host-context note is a submission with no row: a write of context is not
+        // an input waiting to be placed.
+        expect(inspection.submissions.filter((record) => record.status === "queued")).toHaveLength(
+          frame.rows.length + 1,
+        );
+      } finally {
+        busy.release(); // a failed assertion must not strand the held run
+      }
+    });
+
+    it("escapes controls, keeps marker-like text as data, and bounds each preview", async () => {
+      await start();
+      const busy = await busyAttach();
+      const { client } = busy;
+      try {
+        const hostile = "\u0000bell\u0007 esc\u001b[31m del\u007f c1\u0085";
+        const marker = '{"type":"queue","revision":99}';
+        const long = "a".repeat(1100);
+        await queueInput(hostile);
+        await queueInput(marker);
+        // A mixed content list: the text block's own text, then the visible placeholder.
+        await test.root.submit(
+          {
+            type: "input",
+            content: [
+              { type: "text", text: "see" },
+              { type: "image", data: "AAAA", mimeType: "image/png" },
+            ],
+            whenBusy: "followUp",
+          },
+          context,
+        );
+        await queueInput(long);
+        const frame = await queueAwaiting(client, (candidate) => candidate.rows.length === 4);
+        const [controls, envelope, mixed, truncated] = frame.rows;
+
+        // Every C0/C1 control and DEL is visible text, never a byte that reaches a terminal.
+        expect(controls?.text).toBe("\\u0000bell\\u0007 esc\\u001B[31m del\\u007F c1\\u0085");
+        expect(controls?.textTruncated).toBe(false);
+        // Marker-like text is text: the projection never parses a message.
+        expect(envelope?.text).toBe(marker);
+        expect(mixed?.text).toBe("see\\u000A[non-text block]");
+        expect(truncated?.text).toBe("a".repeat(QUEUE_PREVIEW_CHARS));
+        expect(truncated?.textTruncated).toBe(true);
+      } finally {
+        busy.release();
+      }
+    });
+
+    it("sends one empty queue for a fresh conversation, and no repeat while it is unchanged", async () => {
+      await start();
+      const { client } = await negotiatedAttach();
+      await queueAwaiting(client, (frame) => frame.state === "ok" && frame.rows.length === 0);
+
+      // A whole run commits many view revisions; none of them changes the empty queue.
+      test.faux.setResponses([answer]);
+      const input = { content: "hi", mode: "followUp" } as const;
+      client.send({ type: "input", ...input, requestId: requestIdFor(input) });
+      await client.next(isType("run_end"));
+      await vi.waitFor(() => {
+        expect(test.faux.state.callCount).toBe(1);
+      });
+      expect(queueFrames(client)).toHaveLength(1);
+    });
+
+    it("withholds every queue frame from an unnegotiated connection", async () => {
+      await start();
+      const entered = Promise.withResolvers<undefined>();
+      const release = Promise.withResolvers<undefined>();
+      test.faux.setResponses([
+        heldTurn(() => {
+          entered.resolve(undefined);
+        }, release.promise),
+        ...Array.from({ length: 4 }, () => answer),
+      ]);
+      try {
+        const client = await attach();
+        client.send({ type: "input", content: "alpha" });
+        await entered.promise;
+        await queueInput("queued for a peer that did not ask");
+        // The inbox did change: a granted peer would have been sent a frame for it.
+        await vi.waitFor(async () => {
+          const inspection = await test.harness.inspect(context);
+          expect(
+            inspection.submissions.filter((record) => record.status === "queued"),
+          ).toHaveLength(1);
+        });
+        expect(queueFrames(client)).toEqual([]);
+      } finally {
+        release.resolve(undefined);
+      }
+    });
+
+    it("reports the queue unavailable when the view cannot be acquired", async () => {
+      test = await openTestHarness([]);
+      await serveSeam(
+        wrapping((conversation) =>
+          viewing(conversation, () => Promise.reject(new Error("view watch failed"))),
+        ),
+      );
+      // Binding does not fail with the view: the attach is the conversation's, not the queue's.
+      const { attached, client } = await negotiatedAttach();
+      expect(attached.conversation).toBe(test.root.id);
+      const frame = await queueAwaiting(client, (candidate) => candidate.state === "unavailable");
+      expect(frame.rows).toEqual([]);
+      // One frame states the failure: nothing is read, so nothing more is written.
+      expect(queueFrames(client)).toHaveLength(1);
+    });
+
+    it.each<[string, JsonObject]>([
+      ["items that is not an array", { items: "not a list" }],
+      ["items that is null", { items: null }],
+      ["an item that is not a record", { items: [42] }],
+      ["an item with a mode that is no delivery mode", { items: [{ id: 1, mode: "reject" }] }],
+      ["an item with no positive id", { items: [{ id: 0, mode: "steer", content: "x" }] }],
+      ["an item whose content is no text", { items: [{ id: 1, mode: "steer", content: 7 }] }],
+    ])("reports the queue unavailable for %s", async (_name, inbox) => {
+      test = await openTestHarness([]);
+      const value = withInbox(await realView(), inbox);
+      await serveSeam(
+        wrapping((conversation) => viewing(conversation, () => Promise.resolve(fakeWatch(value)))),
+      );
+      const { client } = await negotiatedAttach();
+      const frame = await queueAwaiting(client, (candidate) => candidate.state === "unavailable");
+      // A queue this daemon cannot read is not a queue it can prove empty.
+      expect(frame).toMatchObject({ type: "queue", state: "unavailable", rows: [] });
+    });
+
+    it("drops trailing rows to keep the encoded frame within its bound", async () => {
+      test = await openTestHarness([]);
+      // 50 rows of 1024 four-byte code points cannot fit in one frame: the daemon must bound it.
+      const items = Array.from({ length: QUEUE_ROWS }, (_unused, index) => ({
+        id: index + 1,
+        mode: "followUp",
+        content: "\u{1f600}".repeat(QUEUE_PREVIEW_CHARS),
+      }));
+      const value = withInbox(await realView(), { items });
+      await serveSeam(
+        wrapping((conversation) => viewing(conversation, () => Promise.resolve(fakeWatch(value)))),
+      );
+
+      const client = await lineClient<unknown>(socketPath, (received) => received);
+      clients.push(client);
+      client.send(V1_ATTACH);
+      await client.next(isQueueFrame);
+      const [frame] = queueFrames(client);
+      if (frame === undefined) {
+        throw new Error("no queue frame");
+      }
+
+      expect(Buffer.byteLength(JSON.stringify(frame), "utf8")).toBeLessThanOrEqual(
+        QUEUE_FRAME_BYTES,
+      );
+      // Below the row limit, and the rows that stayed are the first ones in submission order.
+      expect(frame.rows.length).toBeLessThan(QUEUE_ROWS);
+      expect(frame.truncated).toBe(true);
+      expect(frame.rows.map((row) => row.submission)).toEqual(
+        frame.rows.map((_row, index) => index + 1),
+      );
+    });
+
+    it("stops the view when the socket closes", async () => {
+      test = await openTestHarness([]);
+      let stops = 0;
+      await serveSeam(
+        wrapping((conversation) =>
+          viewing(conversation, () =>
+            conversation.watch(context).then(
+              (handle): WatchHandle<ConversationView> => ({
+                value: handle.value,
+                start: (listener): void => {
+                  handle.start(listener);
+                },
+                stop: (): Promise<WatchEnd> => {
+                  stops += 1;
+                  return handle.stop();
+                },
+                closed: handle.closed,
+              }),
+            ),
+          ),
+        ),
+      );
+      const { client } = await negotiatedAttach();
+      const serverSocket = await accepted.next(() => true);
+      // The initial view is what proves the watch was acquired and started.
+      await queueAwaiting(client, () => true);
+      expect(stops).toBe(0);
+
+      await departReceipt(client, serverSocket);
+      await vi.waitFor(() => {
+        expect(stops).toBe(1);
+      });
+    });
+
+    it("stops a view that arrives after the socket closed, and writes nothing", async () => {
+      test = await openTestHarness([]);
+      const late = Promise.withResolvers<WatchHandle<ConversationView>>();
+      let stops = 0;
+      await serveSeam(wrapping((conversation) => viewing(conversation, () => late.promise)));
+      const { client } = await negotiatedAttach();
+      const serverSocket = await accepted.next(() => true);
+      await departReceipt(client, serverSocket);
+      expect(queueFrames(client)).toEqual([]);
+
+      late.resolve(
+        fakeWatch(await realView(), () => {
+          stops += 1;
+        }),
+      );
+      await vi.waitFor(() => {
+        expect(stops).toBe(1);
       });
     });
   });

@@ -2,11 +2,13 @@ import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai/providers/faux";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { attach, type AttachOptions, commandOf } from "../src/attach.ts";
 import { context } from "../src/context.ts";
 import type { Daemon } from "../src/daemon.ts";
-import type { AttachTarget } from "../src/protocol.ts";
+import { isRecord, type JsonRecord } from "../src/json.ts";
+import { type AttachTarget, QUEUE_PREVIEW_CHARS, QUEUE_ROWS } from "../src/protocol.ts";
+import type { Presentation } from "../src/render.ts";
 import { type ConnectWait, serveUnix } from "../src/unix-socket.ts";
 import { encodeLine } from "../src/ndjson.ts";
 import { refOf } from "../src/models.ts";
@@ -623,4 +625,211 @@ describe("attach: emacs presentation of client notices", () => {
     await s.done;
     expect(s.printed()).toContain("[detached]\n");
   });
+});
+
+// ---------------------------------------------------------------------------
+// SL-013 PHASE-05 (VT-2): queue frames on the framed `--emacs-v1` channel. A
+// queue frame is a control record, never text: it is validated against the
+// protocol's own bounds, a stale revision is ignored, and a malformed or
+// oversized frame stops the attachment instead of forwarding a queue nobody
+// bounded. The legacy presentations write nothing for one.
+// ---------------------------------------------------------------------------
+
+const CAPABILITY = "sl013-v1";
+
+/** A daemon's grant of the one capability a framed client asks for. */
+const GRANTED: JsonRecord = {
+  type: "attached",
+  conversation: 1,
+  capabilities: [CAPABILITY],
+};
+
+/** A well-formed queue frame as the daemon writes one. */
+const queueFrame = (revision: number, text = "queued input"): JsonRecord => ({
+  type: "queue",
+  profile: "host",
+  conversation: 1,
+  revision,
+  state: "ok",
+  rows: [{ submission: 4, mode: "followUp", actor: "user", text, textTruncated: false }],
+  truncated: false,
+});
+
+/** An attached answer whose text settles the waits of a legacy presentation. */
+const ANSWER_END: JsonRecord = {
+  type: "message_end",
+  entry: {
+    kind: "pi.assistant",
+    model: [{ role: "assistant", content: [{ type: "text", text: "tail" }] }],
+  },
+};
+
+/** A queue frame far past `QUEUE_FRAME_BYTES`: rows the daemon would have dropped. */
+const oversizedFrame = (): JsonRecord => ({
+  type: "queue",
+  profile: "host",
+  conversation: 1,
+  revision: 1,
+  state: "ok",
+  rows: Array.from({ length: QUEUE_ROWS }, (_unused, index) => ({
+    submission: index + 1,
+    mode: "followUp",
+    actor: "user",
+    text: "\u{1f600}".repeat(QUEUE_PREVIEW_CHARS),
+    textTruncated: false,
+  })),
+  truncated: false,
+});
+
+interface Framed {
+  input: PassThrough;
+  done: Promise<void>;
+  /** The records written to stdout so far. */
+  printed: () => string;
+  /** The notices and diagnostics so far. */
+  notices: () => string;
+}
+
+/** A framed `--emacs-v1` client of `path`: records on stdout, notices and diagnostics elsewhere. */
+const framedClient = (path: string): Framed => {
+  const [input, output, errors] = [new PassThrough(), new PassThrough(), new PassThrough()];
+  const printed = collect(output);
+  const notices = collect(errors);
+  return {
+    input,
+    printed,
+    notices,
+    done: attach(path, input, output, {
+      presentation: "emacs-v1",
+      inputMode: "frames",
+      diagnostics: errors,
+    }),
+  };
+};
+
+/** `stdout`'s complete records, one JSON object per finished line; a partial last line is not one. */
+const records = (stdout: string): JsonRecord[] => {
+  const complete = stdout.slice(0, stdout.lastIndexOf("\n") + 1);
+  if (complete === "") {
+    return [];
+  }
+  return complete
+    .slice(0, -1)
+    .split("\n")
+    .map((line) => {
+      const value: unknown = JSON.parse(line);
+      if (!isRecord(value)) {
+        throw new Error(`not a JSON record: ${line}`);
+      }
+      return value;
+    });
+};
+
+/** `stdout`'s queue records only: the control records these tests are about. */
+const queueRecords = (stdout: string): JsonRecord[] =>
+  records(stdout).filter((record) => record["type"] === "queue");
+
+describe("attach --emacs-v1 queue records", () => {
+  /** A framed client of a fresh fake daemon, once that daemon holds its attach frame. */
+  const framedAttach = async (): Promise<{ fake: FakeDaemon; s: Framed }> => {
+    const path = await socketPath();
+    const fake = await fakeDaemon(path);
+    const s = framedClient(path);
+    await fake.lines.next((line) => line.includes('"attach"'));
+    return { fake, s };
+  };
+
+  it("writes one queue record per well-formed frame, its rows intact", async () => {
+    const { fake, s } = await framedAttach();
+    fake.send(GRANTED);
+    fake.send(queueFrame(1));
+    await vi.waitFor(() => {
+      expect(queueRecords(s.printed())).toEqual([queueFrame(1)]);
+    });
+    // Nothing about the queue went to the notice stream: it is a record, not a status line.
+    expect(s.notices()).not.toContain("queue");
+    s.input.end();
+    await s.done;
+  });
+
+  it("parses a record split around a socket write boundary whole", async () => {
+    const path = await socketPath();
+    const line = encodeLine(queueFrame(1, "split across writes"));
+    const cut = line.length >> 1;
+    const fake = await fakeDaemon(path, (socket) => {
+      socket.write(encodeLine(GRANTED));
+      socket.write(line.slice(0, cut));
+      setTimeout(() => socket.write(line.slice(cut)), 20);
+    });
+    const s = framedClient(path);
+    await vi.waitFor(() => {
+      expect(queueRecords(s.printed())).toEqual([queueFrame(1, "split across writes")]);
+    });
+    s.input.end();
+    await s.done;
+    fake.destroy();
+  });
+
+  it("ignores a stale revision and keeps the newer projection", async () => {
+    const { fake, s } = await framedAttach();
+    fake.send(GRANTED);
+    fake.send(queueFrame(3, "newer"));
+    await vi.waitFor(() => {
+      expect(queueRecords(s.printed())).toHaveLength(1);
+    });
+    fake.send(queueFrame(2, "older"));
+    // The text record that follows is the barrier: the stale frame was already handled.
+    fake.send(ANSWER_END);
+    await vi.waitFor(() => {
+      expect(s.printed()).toContain("tail");
+    });
+    expect(queueRecords(s.printed())).toEqual([queueFrame(3, "newer")]);
+    s.input.end();
+    await s.done;
+  });
+
+  it.each<[string, JsonRecord]>([
+    [
+      "malformed",
+      {
+        type: "queue",
+        profile: "host",
+        conversation: 1,
+        revision: 1,
+        state: "maybe",
+        rows: [],
+        truncated: false,
+      },
+    ],
+    ["oversized", oversizedFrame()],
+  ])("stops the attachment for a %s frame, with a notice and no record", async (_name, frame) => {
+    const { fake, s } = await framedAttach();
+    fake.send(GRANTED);
+    fake.send(frame);
+    expect(await rejection(s.done)).toMatchObject({ code: "NOT_ATTACHED" });
+    // The frame is never forwarded: the attachment stops instead.
+    expect(queueRecords(s.printed())).toEqual([]);
+    expect(s.notices()).toContain("queue");
+  });
+
+  it.each<[Presentation]>([["terminal"], ["emacs"]])(
+    "writes nothing for a queue frame in the %s presentation",
+    async (presentation) => {
+      const path = await socketPath();
+      const fake = await fakeDaemon(path);
+      const s = session(path, { presentation });
+      await fake.lines.next((line) => line.includes('"attach"'));
+      fake.send({ type: "attached", conversation: 1 });
+      fake.send(queueFrame(1, "never shown here"));
+      // The answer after it is the barrier: a queue frame neither stops nor prints.
+      fake.send(ANSWER_END);
+      await vi.waitFor(() => {
+        expect(s.printed()).toContain("tail");
+      });
+      expect(s.printed()).not.toContain("never shown here");
+      expect(s.printed()).not.toContain("queue");
+      s.input.end();
+      await s.done;
+    },
+  );
 });

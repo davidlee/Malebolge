@@ -12,6 +12,7 @@ import type {
   ConversationsMessage,
   ErrorMessage,
   ModelsMessage,
+  QueueMessage,
   ThreadMark,
   TopicsMessage,
 } from "./protocol.ts";
@@ -30,6 +31,7 @@ export type Printable =
   | ErrorMessage
   | AttachedMessage
   | AdmissionMessage
+  | QueueMessage
   | ConversationsMessage
   | ModelsMessage
   | TopicsMessage
@@ -388,6 +390,9 @@ function notices(p: PresentationTable, interrupt: (out: string) => string): Noti
   return {
     // An admission is a control record, never terminal text (design sec-queue-view).
     admission: silent,
+    // So is a queue frame: the framed client shows it as a record, and no presentation opens a
+    // transcript line for it.
+    queue: silent,
     tool_execution_start: (event) => interrupt(p.tool(`${event.toolName} ${toolArgs(event.args)}`)),
     tool_execution_end: (event): string => {
       const result = messageOf(event.entry);

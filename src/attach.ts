@@ -14,6 +14,8 @@ import {
   type ClientMessage,
   type ErrorMessage,
   parseClientMessage,
+  type QueueMessage,
+  queueFrameOf,
   SL013_V1,
   type Sl013Capability,
 } from "./protocol.ts";
@@ -166,7 +168,7 @@ function attachFrameOf(target: AttachTarget, capabilities: readonly string[]): u
 /**
  * A stdout record of the framed `--emacs-v1` mode: one typed JSON line, so no raw
  * model text can be read as a control record (design sec-queue-view). Later phases
- * add the `queue`, `admission` and `settlement` records beside this one.
+ * add the `admission` and `settlement` records beside these.
  */
 interface TextRecord {
   type: "text";
@@ -174,7 +176,7 @@ interface TextRecord {
 }
 
 /** One framed record as its single stdout line: `encodeLine` escapes newlines and controls. */
-const recordLine = (record: TextRecord): string => encodeLine(record);
+const recordLine = (record: TextRecord | QueueMessage): string => encodeLine(record);
 
 /** One connection's state: the socket, what to print, and what the next line may do. */
 interface AttachState {
@@ -191,6 +193,11 @@ interface AttachState {
   requested: readonly Sl013Capability[];
   leaving: boolean;
   failure?: NotAttachedError;
+  /**
+   * The newest queue revision this attachment applied: a frame that does not raise it is
+   * stale, and stale frames are ignored rather than shown as a newer queue.
+   */
+  queueRevision: number;
   held: string[];
   grantTimer?: NodeJS.Timeout | undefined;
   resolve: (value: undefined) => void;
@@ -355,6 +362,38 @@ function handleLine(state: AttachState, command: FrameOutcome | undefined): void
   }
 }
 
+/**
+ * A `queue` frame (design sec-queue-view): this attachment's next queue record, or nothing.
+ * True when `value` was a queue frame, so the text path never renders one as transcript.
+ *
+ * The daemon is a trusted peer for its text, not for its bounds: a malformed or oversized
+ * frame stops this attachment rather than being shown as a queue nobody bounded, and a
+ * revision this connection has already passed is ignored, so the queue view only moves
+ * forward within one attachment and resets with the next.
+ */
+function handleQueueFrame(state: AttachState, value: unknown): boolean {
+  if (!isRecord(value) || value["type"] !== "queue") {
+    return false;
+  }
+  if (!state.framed || state.failure !== undefined) {
+    // A legacy presentation has no queue channel, and a failed connection writes nothing.
+    return true;
+  }
+  const frame = queueFrameOf(value);
+  if (frame === undefined) {
+    const message = "the daemon sent a queue frame the client cannot accept";
+    notice(state, message);
+    refuse(state, message);
+    return true;
+  }
+  if (frame.revision <= state.queueRevision) {
+    return true;
+  }
+  state.queueRevision = frame.revision;
+  state.output.write(recordLine(frame));
+  return true;
+}
+
 /** The socket's events and end: a failure rejects, a normal detach resolves. */
 function settle(state: AttachState): void {
   stopGrantWait(state);
@@ -374,7 +413,9 @@ function settle(state: AttachState): void {
 function wire(state: AttachState): void {
   wireClient(state.socket, {
     value: (value) => {
-      handleEvent(state, toPrintable(value));
+      if (!handleQueueFrame(state, value)) {
+        handleEvent(state, toPrintable(value));
+      }
     },
     malformed: () => {
       notice(state, MALFORMED_LINE);
@@ -503,6 +544,7 @@ export async function attach(
     attached: false,
     requested: resolved.capabilities,
     leaving: false,
+    queueRevision: 0,
     held: [],
     resolve,
     reject,

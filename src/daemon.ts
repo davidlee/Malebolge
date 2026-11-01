@@ -10,9 +10,11 @@ import type {
   AgentEventStream,
   Conversation,
   ConversationId,
+  ConversationView,
   EntryRecord,
   Submission,
   SubmissionRecord,
+  WatchHandle,
 } from "@earendil-works/pi-durable";
 import type { Profile } from "./config.ts";
 import { answer, errorMessage, fail, write, writeError } from "./connection-reply.ts";
@@ -24,6 +26,7 @@ import {
   hostContextOfEntry,
 } from "./conversation-context.ts";
 import type { ConversationPage, Conversations } from "./conversations.ts";
+import { isRecord } from "./json.ts";
 import { lineSplitter } from "./ndjson.ts";
 import {
   type AdmissionMessage,
@@ -37,13 +40,21 @@ import {
   type ListQuery,
   type ModelsMessage,
   parseConnectionMessage,
+  QUEUE_FRAME_BYTES,
+  QUEUE_PREVIEW_CHARS,
+  QUEUE_ROWS,
+  type QueueActor,
+  type QueueMessage,
+  type QueueRow,
   requestIdVerified,
   SL013_V1,
   type Sl013Capability,
   type TopicSummary,
   type TopicsMessage,
 } from "./protocol.ts";
+import { POST_KIND } from "./threads/task.ts";
 import { serveUnix, type UnixServer } from "./unix-socket.ts";
+import { WAKE_KIND } from "./wake/task.ts";
 
 export type Daemon = UnixServer & {
   /** The conversations live operator clients are attached to, each id once (SL-011, DEC-104). */
@@ -109,6 +120,13 @@ interface Connection {
   bound?: Conversation;
   /** The bound conversation's event stream, once acquired. */
   stream?: AgentEventStream;
+  /**
+   * The bound conversation's public view, once acquired: the queue projection's one source
+   * (design sec-queue-view). A granted connection holds at most one, and stops it on close.
+   */
+  view?: WatchHandle<ConversationView> | undefined;
+  /** The last queue projection written here, encoded: an unchanged one writes no frame. */
+  sentQueue?: string | undefined;
   /** Set when this connection takes no further line: a failed attach, a listing, or a departure. */
   ended: boolean;
   /** Every line's turn, one after the previous one. */
@@ -301,6 +319,268 @@ function admission(
   write(state, frame);
 }
 
+// ---------------------------------------------------------------------------
+// The queue projection (design sec-queue-view): the bound conversation's public
+// `Conversation.watch` view, projected to complete replacement frames. The view is an
+// observation of its own — the agent event stream carries inbox ids and modes but never an
+// input's text — so nothing here is reconstructed from events, and no ordering is claimed
+// between the two sets of frames.
+// ---------------------------------------------------------------------------
+
+/** One conversation's projected queue: what a queue frame states, before its envelope. */
+interface QueueProjection {
+  state: "ok" | "unavailable";
+  rows: QueueRow[];
+  truncated: boolean;
+}
+
+/** A queue this daemon could not read: never an empty queue, which would claim nothing is queued. */
+const queueUnavailable = (): QueueProjection => ({
+  state: "unavailable",
+  rows: [],
+  truncated: false,
+});
+
+/** What the daemon shows for a block of an input it cannot read as text: visible, never its own content. */
+const NON_TEXT_BLOCK = "[non-text block]";
+
+/** Every C0 control, DEL and every C1 control: what a preview escapes instead of passing on. */
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/gu;
+
+/** `text` with each control as a visible `\uXXXX` escape, so no preview carries one to a client. */
+const escapedControls = (text: string): string =>
+  text.replace(
+    CONTROL_CHARACTERS,
+    (control) => `\\u${control.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}`,
+  );
+
+/** One content block's text: its own when it is a text block, a visible placeholder otherwise. */
+function blockText(block: unknown): string {
+  if (!isRecord(block) || block["type"] !== "text" || typeof block["text"] !== "string") {
+    return NON_TEXT_BLOCK;
+  }
+  return block["text"];
+}
+
+/**
+ * One input's content as text: a string as it stands, or its blocks in order joined by a
+ * newline; `undefined` for a shape this code cannot read, which makes the projection unavailable.
+ */
+function contentText(content: unknown): string | undefined {
+  if (typeof content === "string") {
+    return content;
+  }
+  if (!Array.isArray(content)) {
+    return undefined;
+  }
+  return content.map(blockText).join("\n");
+}
+
+/**
+ * One row's preview: controls escaped first, then the first `QUEUE_PREVIEW_CHARS` code points,
+ * counting the escapes as the characters they are. Nothing is parsed, stripped or interpreted:
+ * an envelope or a marker in model text is data, and the operator sees it as written.
+ */
+function previewOf(text: string): { text: string; truncated: boolean } {
+  const escaped = escapedControls(text);
+  const characters = Array.from(escaped);
+  return characters.length > QUEUE_PREVIEW_CHARS
+    ? { text: characters.slice(0, QUEUE_PREVIEW_CHARS).join(""), truncated: true }
+    : { text: escaped, truncated: false };
+}
+
+/** The kind an inbox item's entry names; `undefined` when it has no entry or no readable kind. */
+function entryKindOf(entry: unknown): string | undefined {
+  return isRecord(entry) && typeof entry["kind"] === "string" ? entry["kind"] : undefined;
+}
+
+/** An inbox item's submission id, as the store writes it: a positive safe integer. */
+const isSubmissionId = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+
+/**
+ * Who queued one input, from its entry's kind and nothing else (design sec-queue-view). The
+ * harness documents an input with no entry as placed `pi.user`, so absence is the human case;
+ * every kind this build does not recognize is `unknown` rather than a guess.
+ */
+function actorOf(entry: unknown): QueueActor {
+  if (entry === undefined) {
+    return "user";
+  }
+  const kind = entryKindOf(entry);
+  if (kind === "pi.user") {
+    return "user";
+  }
+  if (kind === POST_KIND) {
+    return "thread";
+  }
+  return kind === WAKE_KIND ? "wake" : "unknown";
+}
+
+/**
+ * One inbox item as a queue lists it: its row, `"omit"` for an item the human list leaves out,
+ * or `"unreadable"` when this code cannot prove what the item is.
+ */
+function inboxRowOf(item: unknown): QueueRow | "omit" | "unreadable" {
+  if (!isRecord(item)) {
+    return "unreadable";
+  }
+  const { id, mode, content, entry } = item;
+  if (!isSubmissionId(id)) {
+    return "unreadable";
+  }
+  // A queued write changes the conversation rather than waiting to be an input: the host-context
+  // note is one, so a note never appears as something a human typed.
+  if (mode === "write") {
+    return "omit";
+  }
+  if (mode !== "steer" && mode !== "followUp") {
+    return "unreadable";
+  }
+  if (entryKindOf(entry) === HOST_CONTEXT_KIND) {
+    return "omit";
+  }
+  const text = contentText(content);
+  if (text === undefined) {
+    return "unreadable";
+  }
+  const preview = previewOf(text);
+  return {
+    submission: id,
+    mode,
+    actor: actorOf(entry),
+    text: preview.text,
+    textTruncated: preview.truncated,
+  };
+}
+
+/**
+ * One view's queue projection: the first `QUEUE_ROWS` queued human inputs in submission order,
+ * or `unavailable` when the inbox cannot be read.
+ *
+ * An absent `pi.inbox` is an empty queue, not an unknown one: the installed harness's `InboxDoc`
+ * starts as `{ items: [] }` and `Harness.conversationCreated` writes `tx.doc(InboxDoc, id)` in
+ * every commit that creates or forks a conversation, so no conversation this store can open
+ * lacks an inbox — absence cannot mean "unknown queue". Anything present but unreadable is
+ * `unavailable`, because a queue this daemon cannot read is not one it can prove empty.
+ */
+function queueProjectionOf(view: ConversationView): QueueProjection {
+  const inbox = view.docs["pi.inbox"];
+  if (inbox === undefined) {
+    return { state: "ok", rows: [], truncated: false };
+  }
+  const items = inbox["items"];
+  if (!Array.isArray(items)) {
+    return queueUnavailable();
+  }
+  const rows: QueueRow[] = [];
+  for (const item of items) {
+    const row = inboxRowOf(item);
+    if (row === "unreadable") {
+      return queueUnavailable();
+    }
+    if (row !== "omit") {
+      rows.push(row);
+    }
+  }
+  return {
+    state: "ok",
+    rows: rows.slice(0, QUEUE_ROWS),
+    truncated: rows.length > QUEUE_ROWS,
+  };
+}
+
+/**
+ * One queue frame carrying `projection` under this connection's current revision, with its
+ * trailing rows dropped until the encoded frame fits `QUEUE_FRAME_BYTES` — the rows it keeps are
+ * the ones the operator meets first, and the bound is on the frame, never on the queue.
+ */
+function boundedQueueFrame(
+  state: Connection,
+  profile: Profile,
+  conversation: Conversation,
+  projection: QueueProjection,
+): QueueMessage {
+  const frame: QueueMessage = {
+    type: "queue",
+    profile,
+    conversation: conversation.id,
+    revision: state.revision,
+    state: projection.state,
+    rows: [...projection.rows],
+    truncated: projection.truncated,
+  };
+  while (frame.rows.length > 0) {
+    if (Buffer.byteLength(JSON.stringify(frame), "utf8") <= QUEUE_FRAME_BYTES) {
+      return frame;
+    }
+    frame.rows.pop();
+    frame.truncated = true;
+  }
+  return frame;
+}
+
+/**
+ * Emit `projection` as this connection's next queue frame (design sec-compatibility): one
+ * increasing revision shared with admission and settlement frames, taken immediately before the
+ * write with nothing awaited in between. A projection byte-identical to the last one written here
+ * is not written again — `initial` marks the view's own first projection, which is always sent —
+ * and a connection that has ended or gone writes nothing at all.
+ */
+function emitQueue(
+  state: Connection,
+  profile: Profile,
+  conversation: Conversation,
+  projection: QueueProjection,
+  initial = false,
+): void {
+  if (state.ended || state.socket.destroyed) {
+    return;
+  }
+  const encoded = JSON.stringify(projection);
+  if (!initial && encoded === state.sentQueue) {
+    return;
+  }
+  state.sentQueue = encoded;
+  state.revision += 1;
+  write(state, boundedQueueFrame(state, profile, conversation, projection));
+}
+
+/**
+ * Acquire the queue view of `conversation` and keep this connection's frames current (design
+ * sec-queue-view). A view that cannot be acquired is not an attach failure: the connection gets
+ * one `unavailable` frame, because a queue nobody could read must not look like an empty one. A
+ * view that arrives after the client has gone is stopped here, since nothing else would.
+ */
+async function watchQueue(
+  state: Connection,
+  profile: Profile,
+  conversation: Conversation,
+): Promise<void> {
+  if (state.capabilities === undefined) {
+    // Only a granted connection asked for the queue, and only it gets one (design sec-compatibility).
+    return;
+  }
+  let view: WatchHandle<ConversationView>;
+  try {
+    view = await conversation.watch(context);
+  } catch {
+    emitQueue(state, profile, conversation, queueUnavailable(), true);
+    return;
+  }
+  if (state.socket.destroyed || state.ended) {
+    // The client left while the view was being acquired: nothing will stop this watch later.
+    void view.stop();
+    return;
+  }
+  state.view = view;
+  emitQueue(state, profile, conversation, queueProjectionOf(view.value), true);
+  view.start((value) => {
+    emitQueue(state, profile, conversation, queueProjectionOf(value));
+    return Promise.resolve();
+  });
+}
+
 /** The entry an event reports, for the three events that carry an appended one. */
 function appendedEntry(event: AgentEvent): EntryRecord | undefined {
   if (event.type === "entry_appended" || event.type === "message_end") {
@@ -491,6 +771,7 @@ async function bind(
     }
     return Promise.resolve();
   });
+  await watchQueue(state, state.profile ?? conversations.profile, conversation);
   return true;
 }
 
@@ -716,6 +997,9 @@ function startConnection(
   socket.on("close", () => {
     connections.delete(state);
     void state.stream?.stop();
+    // The queue view outlives the socket unless it is stopped here: nothing else holds it.
+    void state.view?.stop();
+    state.view = undefined;
   });
   socket.on(
     "data",

@@ -9,6 +9,7 @@
 //                     | ConversationsMessage, the reply to a `list` frame
 //                     | ModelsMessage, the reply to a `models` listing
 //                     | TopicsMessage, the reply to a `topics` listing or a `topic` write
+//                     | QueueMessage, one complete replacement of the attached queue
 //                     | AdmissionMessage, the admission report for an operator input
 //                     | ErrorMessage, for a line the daemon could not act on
 //
@@ -24,7 +25,7 @@
 import { createHash } from "node:crypto";
 import type { Profile } from "./config.ts";
 import { optionalString, parseObject, withOptional } from "./fields.ts";
-import type { JsonRecord } from "./json.ts";
+import { isRecord, type JsonRecord } from "./json.ts";
 import { messageOf } from "./message-of.ts";
 
 /** How an input is delivered: a steer waits for a boundary, a follow-up waits its turn. */
@@ -122,6 +123,146 @@ export type AdmissionMessage = {
   status: AdmissionStatus;
   revision: number;
 };
+
+/** The most rows one queue frame lists: a display bound, not a bound on the queue itself. */
+export const QUEUE_ROWS = 50;
+
+/** The most Unicode code points one row's preview carries, once its controls are escaped. */
+export const QUEUE_PREVIEW_CHARS = 1024;
+
+/** The most UTF-8 bytes one encoded queue frame may carry. */
+export const QUEUE_FRAME_BYTES = 131_072;
+
+/**
+ * Who queued one input, as its entry's kind says it and nothing else: a producer can spell any
+ * text, so a preview never names an actor, and an unrecognized entry is `unknown` rather than
+ * a guess (design sec-queue-view).
+ */
+export type QueueActor = "user" | "thread" | "wake" | "unknown";
+
+/** One queued input as a queue frame lists it: stable submission id, mode, actor and safe preview. */
+export interface QueueRow {
+  submission: number;
+  mode: DeliveryMode;
+  actor: QueueActor;
+  text: string;
+  textTruncated: boolean;
+}
+
+/**
+ * One complete replacement of the attached conversation's queue, on a negotiated connection
+ * only (design sec-queue-view). A frame carries the whole list rather than a delta, so a client
+ * never assembles a queue from frames it may have missed.
+ *
+ * `state` distinguishes a queue that is empty from one nobody could read: `unavailable` says so
+ * out loud, so an unread observation never reads as an empty queue. `truncated` says the list
+ * was cut, by `QUEUE_ROWS` or by `QUEUE_FRAME_BYTES`; a row's own `textTruncated` says its
+ * preview was. These are display bounds, never claims about what the conversation holds.
+ */
+// A type alias, not an interface, for the same reason as `AdmissionMessage`: a frame is JSON,
+// and only an object literal type carries the implicit index signature `Record<string, unknown>`
+// needs. A client narrows an inbound frame with `queueFrameOf`, never with a cast.
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions
+export type QueueMessage = {
+  type: "queue";
+  profile: Profile;
+  conversation: number;
+  revision: number;
+  state: "ok" | "unavailable";
+  rows: QueueRow[];
+  truncated: boolean;
+};
+
+/** Whether `value` names one of the two profiles a frame can belong to. */
+const isProfile = (value: unknown): value is Profile => value === "room" || value === "host";
+
+/** Whether `value` is one of the two states a queue frame can report. */
+const isQueueState = (value: unknown): value is QueueMessage["state"] =>
+  value === "ok" || value === "unavailable";
+
+/** Whether `value` is one of the three delivery modes a queued input can carry. */
+const isDeliveryMode = (value: unknown): value is DeliveryMode =>
+  value === "steer" || value === "followUp";
+
+/** Whether `value` is one of the actors a frame can name. */
+const isQueueActor = (value: unknown): value is QueueActor =>
+  value === "user" || value === "thread" || value === "wake" || value === "unknown";
+
+/** One row of an inbound frame, or `undefined` when it is not exactly a row. */
+function queueRowOf(value: unknown): QueueRow | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const { submission, mode, actor, text, textTruncated } = value;
+  if (
+    !isSafePositiveInteger(submission) ||
+    !isDeliveryMode(mode) ||
+    !isQueueActor(actor) ||
+    typeof text !== "string" ||
+    typeof textTruncated !== "boolean"
+  ) {
+    return undefined;
+  }
+  return { submission, mode, actor, text, textTruncated };
+}
+
+/** A queue frame's envelope with its rows still unchecked: the fields every frame must carry. */
+interface QueueEnvelope {
+  profile: Profile;
+  conversation: number;
+  revision: number;
+  state: QueueMessage["state"];
+  rows: unknown[];
+  truncated: boolean;
+}
+
+/**
+ * `value` as a queue frame's envelope, or `undefined` when a field is not what a frame carries.
+ * The type, profile, conversation, revision, state and truncation flag are checked here; the
+ * rows are `queueFrameOf`'s (design sec-queue-view).
+ */
+function queueEnvelopeOf(value: JsonRecord): QueueEnvelope | undefined {
+  const { type, profile, conversation, revision, state, rows, truncated } = value;
+  if (
+    type !== "queue" ||
+    !isProfile(profile) ||
+    !isSafePositiveInteger(conversation) ||
+    !isSafePositiveInteger(revision) ||
+    !isQueueState(state) ||
+    typeof truncated !== "boolean" ||
+    !Array.isArray(rows)
+  ) {
+    return undefined;
+  }
+  return { profile, conversation, revision, state, rows, truncated };
+}
+
+/**
+ * `value` as a queue frame, or `undefined` when it is not exactly one (design sec-queue-view).
+ *
+ * The attach client's parser: a frame arrives as bytes from another process, so every field is
+ * checked rather than asserted, and a frame past `QUEUE_FRAME_BYTES` is no frame at all. A
+ * malformed or oversized projection must stop the attachment instead of being shown as a queue.
+ * An unknown extra key is not malformed: a later daemon may add one additively (DEC-007).
+ */
+export function queueFrameOf(value: unknown): QueueMessage | undefined {
+  if (!isRecord(value) || Buffer.byteLength(JSON.stringify(value), "utf8") > QUEUE_FRAME_BYTES) {
+    return undefined;
+  }
+  const envelope = queueEnvelopeOf(value);
+  if (envelope === undefined) {
+    return undefined;
+  }
+  const rows: QueueRow[] = [];
+  for (const row of envelope.rows) {
+    const parsed = queueRowOf(row);
+    if (parsed === undefined) {
+      return undefined;
+    }
+    rows.push(parsed);
+  }
+  return { type: "queue", ...envelope, rows };
+}
 
 /** What a `list` frame asks for: everything, one topic's ids, the topics themselves, or the catalogue's refs. */
 export type ListQuery =
