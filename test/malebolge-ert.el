@@ -1298,8 +1298,7 @@ STATE defaults to \"ok\"."
           (should (string-match-p "--emacs-v1" text))
           (should (string-match-p "usage: malebolge-attach" text)))
         (should (equal "keep me" (malebolge-test--draft-text)))
-        (should (equal "malebolge-attach did not start the framed protocol"
-                       (car (split-string malebolge--last-report ":")))))
+        (should (string-match-p "was not a hello" malebolge--last-report)))
     (malebolge-test--reset)))
 
 (ert-deftest malebolge-missing-hello-times-out ()
@@ -1386,15 +1385,17 @@ STATE defaults to \"ok\"."
                             (with-current-buffer transcript (buffer-string))))))
 
 (ert-deftest malebolge-clean-exit-ends-the-attachment-and-says-so ()
-  "A client that exits between records ends the attachment without an error."
+  "A client that exits between records ends quietly, with the queue unavailable."
   (malebolge-test--with-session
     (malebolge-test--deliver transcript "{\"type\":\"text\",\"text\":\"bye\"}\n")
     (delete-process (get-buffer-process transcript))
     (malebolge-test--wait)
     (should (eq 'failed (malebolge--state :phase)))
-    (should (string-match-p "the attachment ended"
-                            (with-current-buffer transcript (buffer-string))))
-    (should (string-match-p "Queue unavailable" (malebolge-test--queue-text)))))
+    (should (string-match-p "the attachment ended" malebolge--last-report))
+    (should (string-match-p "Queue unavailable" (malebolge-test--queue-text)))
+    ;; No status line: an ended attachment adds no words of its own.
+    (should-not (string-match-p "\\[status\\]"
+                                (with-current-buffer transcript (buffer-string))))))
 
 (ert-deftest malebolge-submit-keeps-the-draft-until-a-queued-acknowledgement ()
   "A matching queued acknowledgement clears an unchanged draft."

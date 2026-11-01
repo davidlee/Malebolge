@@ -728,9 +728,12 @@ protocol: %s" reason)
          (malebolge--fail-startup "the attach client exited before its hello record"))
         ('ready
          (if (string-empty-p (malebolge--state :buffer))
+             ;; A clean end writes no status line: the transcript simply
+             ;; stops, the queue says it is unavailable, and the operator is
+             ;; told with a message rather than a line they might mistake
+             ;; for the daemon's own output.
              (malebolge--stop
-              "the attachment ended, so no further outcome will arrive"
-              '("the attachment ended; the queue view is no longer live"))
+              "the attachment ended, so no further outcome will arrive" nil)
            (malebolge--fail
             "the attachment ended with an incomplete final record")))))))
 
