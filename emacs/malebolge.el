@@ -13,17 +13,10 @@
 ;; clears the draft.  Incoming output appears only in the transcript, and the
 ;; draft survives the process and reattachment.
 ;;
-;; Draft keys (also bound in the transcript):
-;;   C-c C-c  submit the draft as a steer
-;;   C-c C-f  submit the same draft as a follow-up
-;;   C-c C-d  choose the host project directory (C-u clears it)
-;;   C-c C-a  abort the current run
-;;   C-c C-m  compact the transcript (optional instructions)
-;;   C-c C-o  orient: re-send SATAN's fresh boot context as an input
-;;   C-c C-q  quit, detaching from the daemon
-;;   C-c C-h  show this summary
-;; Transcript only: C-c C-e and RET focus the draft.  The transcript is
-;; read-only for ordinary edits and never submits.  Speaker turns are
+;; Keys are named once, in the mode's docstring, which `C-h m' and
+;; `C-c C-h' show, with a one-line summary in each buffer's header.  The
+;; transcript is read-only for ordinary edits and never submits.
+;; Speaker turns are
 ;; coloured by the turn's label line: `malebolge-user-face' and
 ;; `malebolge-satan-face'.  A post's header (`[thread] post from 12')
 ;; opens a turn in `malebolge-thread-face' and a wake's
@@ -248,8 +241,47 @@ until \\[malebolge-submit]."
 
 ;;;###autoload
 (define-derived-mode malebolge-transcript-mode comint-mode "Malebolge"
-  "Major mode for the read-only malebolge transcript.
-Process output is inserted here; input is composed in the draft buffer."
+  "Major mode for the read-only transcript of an attached session.
+Process output arrives here a line at a time; the draft buffer is where
+a message is composed, and `M-x malebolge-attach' opens the two
+together.  A transcript window whose point is at the end follows new
+output, and one scrolled back keeps its place until you go back to the
+end (M->).
+
+Keys, in the draft and here alike unless a line says otherwise:
+  C-c C-c  submit the whole draft as one steer
+  C-c C-f  submit that same draft as a follow-up instead
+  C-c C-d  choose the host project directory; C-u C-c C-d clears it
+  C-c C-a  abort the run in progress
+  C-c C-m  compact the transcript, asking for optional instructions
+  C-c C-o  orient: re-send SATAN's fresh boot context as an input
+  C-c C-q  quit, detaching this client; the daemon and draft stay
+  C-c C-h  show the draft workflow and these keys in a help window
+  C-c C-e  here only: focus the draft, as RET here does; in the draft
+           RET inserts a newline
+
+The transcript takes no input of its own: editing, RET and comint's EOF
+and signal keys are refused, so a message goes through the draft.
+`M-x malebolge-recover' restores a retained submission's text to the
+draft without sending it.  `C-u M-x malebolge-attach' asks the daemon
+for its topics, each annotated with its model and toolset and with one
+create action, then what to do with the chosen one; creating a topic or
+editing its model or toolset writes there and attaches nowhere.
+
+A turn is coloured by its label line, and `[tool]', `[status]',
+`[thread]' and a reaped family's lines keep their own faces.  The queue
+buffer (`M-x malebolge-queue') shows the attached conversation's queue
+as the daemon last reported it, one line per queued input: submission
+id, delivery mode, actor, then the text with its controls escaped.
+Each newer report replaces the list whole, so a row that disappears is
+only no longer queued -- a placement and a withdrawal look alike.
+
+The queue's limits are display bounds, not queue bounds: at most the
+first 50 queued inputs, each text cut to 1024 characters and marked
+`[text truncated]', a list the daemon cut marked as truncated, and a
+queue it could not read shown as unavailable rather than empty.  A
+record this client cannot parse stops the attachment, which marks the
+queue unavailable and every unresolved submission unknown."
   (setq-local header-line-format 'malebolge--transcript-key-summary)
   (setq-local font-lock-defaults '(malebolge--font-lock-keywords t))
   (setq-local comint-input-sender #'malebolge--refuse-input)

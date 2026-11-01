@@ -68,6 +68,162 @@ const OPTIONS = {
   "no-model": { type: "boolean" },
 } as const;
 
+/** The options the user writes, named as they write them: the grammar's own vocabulary. */
+export const ATTACH_OPTIONS: readonly string[] = Object.keys(OPTIONS);
+
+/** The terse grammar a refused command line prints after its one-line reason. */
+export const USAGE = [
+  "usage: malebolge-attach [--list [--topic NAME | --here]] | [--topics] | [--models]",
+  " | [--set-topic NAME [--dir DIR | --no-dir | --here] [--toolset NAME | --no-toolset] [--model REF | --no-model]]",
+  " | [--conversation N | --new [--cwd DIR] | (--topic NAME | --here) [--new [--cwd DIR]]] [--emacs | --emacs-v1]",
+].join("\n");
+
+/** The guide `--help` prints: what each form is for, and what the parser refuses. */
+export const HELP = `malebolge-attach: one conversation at a time, from a terminal or from Emacs.
+
+  --help prints this guide and exits 0, whatever else the command line holds.
+
+  A form either attaches to a conversation and carries what you type into it,
+  or asks the daemon one question and prints the answer. Every form talks to a
+  daemon that is already running, over its unix socket; none of them starts one.
+  README.md has the longer story: Emacs session, Execution profiles, Where tools
+  run.
+
+WHERE IT CONNECTS
+  The socket is $MALEBOLGE_SOCKET when that is set, and otherwise the socket of
+  the profile $MALEBOLGE_PROFILE names -- room when the variable is unset, host
+  when it says host. Each profile keeps its own store, so the profile decides
+  which conversations exist to be reached at all.
+  What a directory means depends on that profile. A conversation's stored
+  directory, from --cwd or from its topic, is where a host daemon's tools run,
+  and the launch directory stands in when it stores none. A room daemon's tools
+  run in the room user's home, whatever a stored directory says; the stored
+  value stays inspectable.
+  --here is the host-side option: it names the topic whose stored directory is
+  this shell's git root, and it needs a host daemon, whose topic directories are
+  paths in this filesystem.
+
+TALKING IN A CONVERSATION
+  With no target option the client attaches to the daemon's root conversation.
+    malebolge-attach
+  --conversation N attaches to conversation N, which must already exist.
+    malebolge-attach --conversation 3
+  --new creates a conversation, and --cwd DIR is stored with it as its directory.
+    malebolge-attach --new --cwd /home/you/project
+  --topic NAME attaches to that topic's latest conversation, and starts its first
+  when the topic has none. --new starts a fresh one in the topic instead.
+    malebolge-attach --topic work
+    malebolge-attach --topic work --new --cwd /home/you/project
+  --here stands where a topic name stands: the topic at this shell's git root.
+    malebolge-attach --here
+    malebolge-attach --here --new
+
+LOOKING AROUND
+  Each of these asks one question on a connection of its own, prints the answer
+  on stdout, and leaves; what the client itself says goes to stderr.
+  --list prints the store's conversations, newest first, one per line as
+  ID<TAB>TOPIC<TAB>MODEL (a field left empty when unset), and after another tab
+  how a thread began. --list --topic NAME narrows it to one topic, --list --here
+  to the topic at the git root.
+    malebolge-attach --list
+    malebolge-attach --list --topic work
+    malebolge-attach --list --here
+  --topics prints every topic as NAME<TAB>DIRECTORY<TAB>TOOLSET<TAB>MODEL, the
+  tabs and empty fields included, so a script can read it.
+    malebolge-attach --topics
+  --models prints the catalogue's chat-model references, one per line.
+    malebolge-attach --models
+
+WRITING A TOPIC
+  --set-topic NAME creates the topic when nobody has written it, or writes one of
+  its fields, and prints the topic as --topics does. A field you do not write
+  keeps its value, and the reserved default topic cannot be written.
+    malebolge-attach --set-topic work --dir /home/you/project
+    malebolge-attach --set-topic work --no-dir
+    malebolge-attach --set-topic work --toolset mail
+    malebolge-attach --set-topic work --no-toolset
+    malebolge-attach --set-topic work --model REF
+    malebolge-attach --set-topic work --no-model
+  The directory: --dir DIR sets it, --no-dir clears it, and --here writes this
+  shell's git root (host daemon only). The toolset: --toolset NAME sets it,
+  --no-toolset clears it; a room daemon allows interactive and mail, a host
+  daemon interactive alone. The model: --model REF sets it from the references
+  --models prints, and --no-model clears it.
+  A topic's toolset and model are taken by the conversations created after the
+  write; one already created keeps what it was created with. The toolset picks
+  which tools a conversation is given; it says nothing about what those tools
+  can reach.
+
+THE TWO EMACS MODES
+  Emacs drives this program over pipes, so both modes read one JSON frame per
+  stdin line and write what its client parses. Neither is for a person typing.
+  --emacs is the earlier one: the transcript as plain text on stdout, notices
+  included, and no control records. Older Emacs clients launch it.
+  --emacs-v1 is the negotiated one, which emacs/malebolge.el launches now. It
+  prints one hello record first, before it resolves a socket, then one JSON
+  record per stdout line: text, queue, admission or settlement. It asks the
+  daemon for the sl013-v1 grant and stops with restart or update guidance when
+  it does not get it, sending no input. Its notices and diagnostics are
+  stderr's, so stdout stays a record channel. The two modes are exclusive.
+    malebolge-attach --emacs --conversation 3
+    malebolge-attach --emacs-v1 --topic work
+
+WHAT YOU TYPE
+  Without --emacs or --emacs-v1 the client reads typed lines: one message per
+  line, sent as you wrote it, blank lines ignored. Four lines are commands
+  rather than messages: /quit leaves, /abort aborts the turn in flight,
+  /compact [notes] compacts the conversation, and /orient submits the daemon's
+  fresh orientation. End of input leaves as /quit does.
+  A terminal line is a follow-up. Emacs submits a steer unless its follow-up key
+  says otherwise: a steer waits for a post-tool or final boundary, and does not
+  interrupt a tool already running.
+  A conversation created without a directory takes its topic's, and the daemon's
+  own default when the topic has none either: the launch directory on the host,
+  the room user's home in the room.
+
+COMBINATIONS IT REFUSES
+  --topics and --models take no other option: no --list, no --topic, no --here,
+  no attach target, no --new, no --cwd, no --emacs or --emacs-v1, no --set-topic
+  or its fields.
+  --list takes only --topic NAME or --here: no --new, no --cwd, no
+  --conversation, no --emacs or --emacs-v1, no --set-topic or its fields.
+  --set-topic NAME takes only --dir/--no-dir, --here, --toolset/--no-toolset and
+  --model/--no-model: no --new, no --cwd, no --conversation, no --topic, no
+  --emacs or --emacs-v1.
+  --here carries no --conversation, no --topic and no --dir or --no-dir: alone
+  it names a topic, and with --set-topic it names that topic's directory.
+  --conversation N cannot be combined with --topic or --new.
+  --cwd DIR needs --new.
+  --dir, --toolset and --model need --set-topic, and so do --no-dir, --no-toolset
+  and --no-model.
+  --dir and --no-dir are exclusive, as are --toolset and --no-toolset, and --model
+  and --no-model.
+  --emacs and --emacs-v1 are exclusive.
+  Values are checked too: --conversation takes digits only, no leading zero, and a
+  topic name matches [a-z0-9][a-z0-9._-]{0,63}. An unknown option, an option
+  missing its value, and a bare word that is not an option are refused as well.
+
+LIMITS
+  A conversation listing stops at 50 conversations, newest first. When the store
+  holds more, the client writes "the listing was truncated: older conversations
+  are not shown" to stderr, and stdout stays the listing alone. There is no
+  pagination and no exact count.
+  --emacs-v1's hello, admission and settlement records are at most 8192 bytes
+  each, a settlement's reason at most 1024 bytes, and a queue frame at most
+  131072 bytes carrying at most 50 rows of at most 1024 characters.
+  A refused command line prints one reason and the usage, and exits 2. Every
+  other failure exits non-zero, and says why on stderr.`;
+
+/** Asked for before anything else, so nothing but the guide is read from the command line. */
+const HELP_FLAG = "--help";
+
+/**
+ * Whether the command line asks for the guide. Any `--help` asks, whatever else it
+ * holds: the guide explains the command, so it beats a refused combination and an
+ * environment no client could resolve. Pure by design: the entry script prints it.
+ */
+export const helpRequested = (args: readonly string[]): boolean => args.includes(HELP_FLAG);
+
 /** The options that take a value, and the `AttachArgs` field each lands in. */
 const VALUED_FIELDS = [
   ["conversation", "conversation"],

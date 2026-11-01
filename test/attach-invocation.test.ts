@@ -8,11 +8,15 @@ import { PassThrough, type Writable } from "node:stream";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { attach, NotAttachedError } from "../src/attach.ts";
 import {
+  ATTACH_OPTIONS,
   attachInvocationOf,
   attachTargetOf,
+  HELP,
+  helpRequested,
   HereRefusedError,
   resolveHere,
   type ResolvedInvocation,
+  USAGE,
   UsageError,
 } from "../src/attach-invocation.ts";
 import { isRecord, type JsonRecord } from "../src/json.ts";
@@ -628,12 +632,15 @@ interface AttachRun {
   kill: () => Promise<void>;
 }
 
-/** The attach executable on `path`, with `args`; stdin is closed when `stdinText` is given. */
-function startAttach(path: string, args: string[], stdinText?: string): AttachRun {
+/** The attach executable in `env`, with `args`; stdin is closed when `stdinText` is given. */
+function startAttachWith(
+  env: Readonly<Record<string, string | undefined>>,
+  args: string[],
+  stdinText?: string,
+): AttachRun {
   const child = spawn(process.execPath, [ATTACH_MAIN, ...args], {
     env: {
-      ...process.env,
-      MALEBOLGE_SOCKET: path,
+      ...env,
       ...(process.execArgv.length > 0 ? { NODE_OPTIONS: process.execArgv.join(" ") } : {}),
     },
     stdio: ["pipe", "pipe", "pipe"],
@@ -671,6 +678,11 @@ function startAttach(path: string, args: string[], stdinText?: string): AttachRu
       }
     },
   };
+}
+
+/** The attach executable on `path`, with `args`; stdin is closed when `stdinText` is given. */
+function startAttach(path: string, args: string[], stdinText?: string): AttachRun {
+  return startAttachWith({ ...process.env, MALEBOLGE_SOCKET: path }, args, stdinText);
 }
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -1108,5 +1120,206 @@ describe("attach --emacs-v1 old-daemon skew", () => {
   it("names capabilities as version skew and tells the operator to restart", () => {
     expect(skewOf("attach: unknown key capabilities")).toBe("capabilities");
     expect(skewHint("capabilities")).toMatch(/restart|update/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SL-013 PHASE-07 (VT-1): `--help`. The grammar module owns the guide beside the
+// refusals it explains, so help is answered before any configuration, socket or
+// parser refusal, and the entry script only prints it. The guide is checked
+// against the parser here: the option vocabulary, the examples it shows, and
+// every combination it says is refused.
+// ---------------------------------------------------------------------------
+
+/** What the client is called: the program name each example line starts with. */
+const PROGRAM = "malebolge-attach";
+
+/** Every command line the guide shows, as argv: a line that is the program and its options. */
+const examplesIn = (help: string): string[][] =>
+  help
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line === PROGRAM || line.startsWith(`${PROGRAM} `))
+    .map((line) => line.split(" ").slice(1));
+
+/** `process.env` without the named variables: the environment a client starts in. */
+const envWithout = (...names: string[]): Record<string, string | undefined> =>
+  Object.fromEntries(Object.entries(process.env).filter(([name]) => !names.includes(name)));
+
+/** A profile the client cannot resolve, and no socket to save it the lookup. */
+const invalidProfile = (): Record<string, string | undefined> => ({
+  ...envWithout("MALEBOLGE_SOCKET"),
+  MALEBOLGE_PROFILE: "not-a-profile",
+});
+
+/** What a client with no environment at all sees: no socket, no profile, no runtime directory. */
+const absentEnv = (): Record<string, string | undefined> =>
+  envWithout("MALEBOLGE_SOCKET", "MALEBOLGE_PROFILE", "XDG_RUNTIME_DIR");
+
+describe("helpRequested", () => {
+  it.each<[string[]]>([
+    [[]],
+    [["--new"]],
+    [["--topic", "work"]],
+    [["--emacs", "--emacs-v1"]],
+    [["--list"]],
+  ])("%j does not ask for help", (args) => {
+    expect(helpRequested(args)).toBe(false);
+  });
+
+  it.each<[string[]]>([
+    [["--help"]],
+    [["--new", "--cwd", "/x", "--help"]],
+    [["--emacs-v1", "--new", "--help"]],
+    // A combination the parser refuses, and a value it would refuse: help wins.
+    [["--topics", "--here", "--help"]],
+    [["--conversation", "0", "--help"]],
+    [["--help", "--unknown-option"]],
+  ])("%j asks for help", (args) => {
+    expect(helpRequested(args)).toBe(true);
+  });
+
+  it("does not ask for help merely because the parser would refuse", () => {
+    expect(usageErrorOf(["--topics", "--here"])).toBe("here and topics are exclusive");
+    expect(helpRequested(["--topics", "--here"])).toBe(false);
+  });
+});
+
+describe("the guide against the grammar", () => {
+  it("uses only command lines the parser accepts", () => {
+    const examples = examplesIn(HELP);
+    expect(examples.length).toBeGreaterThan(5);
+    for (const args of examples) {
+      expect(() => attachInvocationOf(args), `the guide's example: ${args.join(" ")}`).not.toThrow();
+    }
+  });
+
+  it("shows an example for every option the parser reads", () => {
+    const examples = examplesIn(HELP);
+    const undemonstrated = ATTACH_OPTIONS.filter(
+      (name) => !examples.some((args) => args.includes(`--${name}`)),
+    );
+    expect(undemonstrated).toEqual([]);
+    // `--help` itself is answered before the parser, so it is no `ATTACH_OPTIONS` name.
+    expect(HELP).toContain("--help");
+  });
+
+  // Each refusal the grammar implements, with the one line it gives. The guide
+  // must state that combination: a rule the parser adds without help text fails
+  // here, because a refusal names its flags from the same vocabulary.
+  it.each<[string[], string]>([
+    [["--topics", "--list"], "topics and list are exclusive"],
+    [["--models", "--list"], "models and list are exclusive"],
+    [["--list", "--new"], "list and new are exclusive"],
+    [["--set-topic", "work", "--new"], "set-topic and new are exclusive"],
+    [["--here", "--conversation", "3"], "here and conversation are exclusive"],
+    [["--conversation", "3", "--topic", "work"], "conversation and topic are exclusive"],
+    [["--conversation", "3", "--new"], "conversation and new are exclusive"],
+    [["--cwd", "/x"], "cwd needs new"],
+    [["--topic", "work", "--cwd", "/x"], "cwd needs new"],
+    [["--dir", "/x"], "dir needs set-topic"],
+    [["--toolset", "mail"], "toolset needs set-topic"],
+    [["--model", "REF"], "model needs set-topic"],
+    [["--no-dir"], "dir needs set-topic"],
+    [["--no-toolset"], "toolset needs set-topic"],
+    [["--no-model"], "model needs set-topic"],
+    [["--set-topic", "work", "--dir", "/x", "--no-dir"], "dir and no-dir are exclusive"],
+    [
+      ["--set-topic", "work", "--toolset", "mail", "--no-toolset"],
+      "toolset and no-toolset are exclusive",
+    ],
+    [["--set-topic", "work", "--model", "REF", "--no-model"], "model and no-model are exclusive"],
+    [["--emacs", "--emacs-v1"], "emacs and emacs-v1 are exclusive"],
+    [["--conversation", "0"], "conversation must be a positive integer"],
+    [["--conversation", "3x"], "conversation must be a positive integer"],
+    [["--topic", "Work!"], "topic must match [a-z0-9][a-z0-9._-]{0,63}"],
+  ])("%j is refused as %j, and the guide says so", (args, reason) => {
+    expect(usageErrorOf(args)).toBe(reason);
+    // The flags the refusal names, read out of the grammar's own vocabulary.
+    const flags = reason.split(/\s+/).filter((word) => ATTACH_OPTIONS.includes(word));
+    expect(flags.length).toBeGreaterThan(0);
+    const stated = HELP.split("\n").find((line) =>
+      flags.every((flag) => line.includes(`--${flag}`)),
+    );
+    expect(stated, `${reason} is not stated in one line of the guide`).toBeDefined();
+  });
+
+  it("keeps one usage string: the guide carries no second `usage:` line", () => {
+    expect(USAGE.startsWith(`usage: ${PROGRAM}`)).toBe(true);
+    expect(HELP).not.toContain("usage:");
+  });
+});
+
+describe("attach --help", () => {
+  it("prints the guide and exits 0 with an invalid environment", async () => {
+    // Negative control: this environment stops the client before it attaches.
+    const blocked = startAttachWith(invalidProfile(), []);
+    try {
+      expect(await blocked.exit).not.toBe(0);
+      expect(blocked.stderr()).toContain("MALEBOLGE_PROFILE");
+    } finally {
+      await blocked.kill();
+    }
+    const run = startAttachWith(invalidProfile(), ["--help"]);
+    try {
+      expect(await run.exit).toBe(0);
+      expect(run.stdout()).toBe(`${HELP}\n`);
+      expect(run.stderr()).toBe("");
+    } finally {
+      await run.kill();
+    }
+  });
+
+  it("prints the guide and exits 0 with no environment at all", async () => {
+    // Negative control: with nothing set the client cannot resolve a socket.
+    const blocked = startAttachWith(absentEnv(), []);
+    try {
+      expect(await blocked.exit).not.toBe(0);
+      expect(blocked.stderr()).toContain("XDG_RUNTIME_DIR");
+    } finally {
+      await blocked.kill();
+    }
+    const run = startAttachWith(absentEnv(), ["--help"]);
+    try {
+      expect(await run.exit).toBe(0);
+      expect(run.stdout()).toBe(`${HELP}\n`);
+      expect(run.stderr()).toBe("");
+    } finally {
+      await run.kill();
+    }
+  });
+
+  it("wins over a combination the parser refuses", async () => {
+    const run = startAttachWith(absentEnv(), ["--topics", "--here", "--help"]);
+    try {
+      expect(await run.exit).toBe(0);
+      expect(run.stdout()).toBe(`${HELP}\n`);
+      expect(run.stderr()).toBe("");
+    } finally {
+      await run.kill();
+    }
+  });
+
+  it("wins over valid flags, printing no hello record and no transcript", async () => {
+    const run = startAttachWith(invalidProfile(), ["--emacs-v1", "--new", "--cwd", "/x", "--help"]);
+    try {
+      // Exit 0 without a wait: nothing was resolved and no socket was opened.
+      expect(await run.exit).toBe(0);
+      expect(run.stdout()).toBe(`${HELP}\n`);
+      expect(run.stderr()).toBe("");
+    } finally {
+      await run.kill();
+    }
+  });
+
+  it("leaves the refusal path printing the reason and the usage, exit 2", async () => {
+    const run = startAttachWith(absentEnv(), ["--emacs-v1", "--emacs"]);
+    try {
+      expect(await run.exit).toBe(2);
+      expect(run.stdout()).toBe("");
+      expect(run.stderr()).toBe(`emacs and emacs-v1 are exclusive\n${USAGE}\n`);
+    } finally {
+      await run.kill();
+    }
   });
 });

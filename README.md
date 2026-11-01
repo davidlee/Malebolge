@@ -104,7 +104,9 @@ type in the draft and only ever read the transcript.
 
 | Key | Effect |
 |---|---|
-| `C-c C-c` | submit the draft as one message |
+| `C-c C-c` | submit the draft as one steer |
+| `C-c C-f` | submit the same draft as a follow-up |
+| `C-c C-d` | choose the host project directory; `C-u C-c C-d` clears it |
 | `C-c C-a` | abort the run in progress |
 | `C-c C-m` | compact, optionally with instructions |
 | `C-c C-o` | orient: as `/orient` |
@@ -114,10 +116,49 @@ type in the draft and only ever read the transcript.
 
 The draft is ordinary text, so multi-line drafts submit as one message; RET
 inserts a newline and paste keeps every line. Leading `/` is content, not a
-command — only an all-whitespace draft is refused. A transcript window whose
-point is at the end follows new output; after scrolling back it stays put,
-and `M->` resumes following. `[tool]` and `[status]` lines are coloured
-(`malebolge-tool-face`, `malebolge-status-face`).
+command — the text goes as written, untrimmed, and an all-whitespace draft is
+refused. A transcript window whose point is at the end follows new output;
+after scrolling back it stays put, and `M->` resumes following. `[tool]` and
+`[status]` lines are coloured (`malebolge-tool-face`,
+`malebolge-status-face`).
+
+**Steer and follow-up.** `C-c C-c` and `C-c C-f` send the same draft and the
+same host context in the two delivery modes the client has: a steer and a
+follow-up. The mode is part of a submission's identity, so the same words sent
+as a steer and as a follow-up are two submissions, each with its own request
+id, and a client that names no mode — a line typed into `malebolge-attach` —
+means a follow-up. Neither key aborts anything; `C-c C-a` is what stops a run.
+A submission is never re-sent on its own: after a refusal or an outcome that is
+not clear, the text stays in the draft and the outcome is reported in the
+minibuffer, and sending the identical draft again re-sends that same submission
+rather than making a new one. `M-x malebolge-recover` puts a retained
+submission's text back in the draft without sending it.
+
+**Host context.** A new attachment starts with the invoking buffer's
+`default-directory` when that is a local directory, and with none when it is
+remote or missing; the draft's header shows which it is. `C-c C-d` chooses
+another local directory and `C-u C-c C-d` clears it, and either way the header
+says so. Choosing or clearing sends nothing: the selection travels with the
+next submission as data for a model-visible note, and it is not the room's
+working directory, not a topic's identity and not an instruction. The note and
+the message are separate submissions, so they are not promised to be adjacent:
+a note can be queued ahead of an earlier message, and can outlive cancellation
+of the message that prompted it.
+
+**The queue.** `M-x malebolge-queue` shows the queue of the conversation this
+client is attached to, as the daemon last reported it: one line per queued
+input, with its submission id, its delivery mode, the actor the daemon
+recognised (`user`, `thread`, `wake` or `unknown`) and its text with control
+characters escaped. Each newer report replaces the list whole, and a row that
+disappears means only that it is no longer queued: the view cannot tell a
+placement from a withdrawal, and it does not claim one. Its bounds are display
+bounds, never statements about the conversation: at most the first 50 queued
+inputs, each text cut to 1024 characters and marked `[text truncated]`, the
+list marked when the daemon cut it, and a queue the daemon could not read shown
+as unavailable rather than empty. It covers this one conversation, so work
+queued elsewhere never appears. A record this client cannot parse stops the
+attachment: the queue says unavailable, every unresolved submission is marked
+unknown, and the retained texts stay in the draft.
 
 **Which conversation.** The client sends its choice when it connects, and
 prints `[attached to conversation N]` once the daemon accepts it; that `N` is
@@ -127,12 +168,22 @@ listing below does or does not show. pi-durable's `ROOT_CONVERSATION_ID`
 (id 1) is the explicit spelling of that root, for a caller that would rather
 name it than rely on the default.
 
-There are two ways to choose. `C-u M-x malebolge-attach` asks the daemon which
-conversations this store holds, then prompts with those ids newest first, plus
-`new`; the one you pick is the one it attaches to. Choosing `new` then asks
-which topic to create it in, over the daemon's own names and defaulting to
-`default`. In a terminal, or from a script, ask for the list yourself and pass
-the id:
+There are two ways to choose. `C-u M-x malebolge-attach` asks the daemon for
+its topics, each shown with the model and toolset its new conversations take,
+and offers `+ create a topic` beside them. Picking a topic then asks what to do
+with it: open its latest conversation, choose one of its conversations (newest
+first, with the daemon's truncation notice in the minibuffer when the list was
+cut), create a conversation in it, or edit its model or its toolset. Only the
+conversation actions attach. Creating a topic asks for a name, a model and a
+toolset and sends one write; an edit writes one field and leaves the rest as
+they were. Either way the chooser ends there: nothing is attached, the current
+attachment and the draft stay exactly as they were, and the minibuffer says
+so. The reserved `default` topic offers the conversation actions only, and a
+switch is refused while the draft holds unsent text, because the draft is
+shared. A toolset is the fixed list of tools a new conversation is offered
+([Where tools run](#where-tools-run)); it is not a promise of isolation, which
+stays an open audit question (SATAN audit ISS-008). In a terminal, or from a
+script, ask for the list yourself and pass the id:
 
 ```sh
 node src/attach-main.ts --list             # this store's ids, newest first
@@ -145,6 +196,12 @@ node src/attach-main.ts --new --cwd DIR    # a new one whose cwd is DIR
 a topic (every name but `default`) and then for a model ref from the daemon's
 catalogue, or `none` to leave the topic on the default model, and reports the
 result in the minibuffer.
+
+**The attach grammar.** Every flag of the client, the combinations the parser
+refuses, the defaults and what each listing truncates to live in
+`malebolge-attach --help` — from this tree, `node src/attach-main.ts --help`.
+That is where the grammar is kept; the paragraphs around it here describe the
+Emacs side of the workflow.
 
 `--list` prints one conversation per line on standard output, and exits 0.
 A line is `ID<TAB>TOPIC<TAB>MODEL` (either may be empty), then for a thread a

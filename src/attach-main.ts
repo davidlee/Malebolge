@@ -5,9 +5,12 @@ import { attach } from "./attach.ts";
 import {
   type AttachInvocation,
   attachInvocationOf,
+  HELP,
+  helpRequested,
   HereRefusedError,
   resolveHere,
   type ResolvedInvocation,
+  USAGE,
   UsageError,
 } from "./attach-invocation.ts";
 import { attachSocket } from "./config.ts";
@@ -16,12 +19,6 @@ import { SL013_V1 } from "./protocol.ts";
 import { createRenderer } from "./render.ts";
 import { requestFrameOf, replyTypeOf, request } from "./request.ts";
 import { codeOf } from "./unix-socket.ts";
-
-const USAGE = [
-  "usage: malebolge-attach [--list [--topic NAME | --here]] | [--topics] | [--models]",
-  " | [--set-topic NAME [--dir DIR | --no-dir | --here] [--toolset NAME | --no-toolset] [--model REF | --no-model]]",
-  " | [--conversation N | --new [--cwd DIR] | (--topic NAME | --here) [--new [--cwd DIR]]] [--emacs | --emacs-v1]",
-].join("\n");
 
 /** The most UTF-8 bytes the `hello` record may occupy: a bounded startup record (design sec-compatibility). */
 const HELLO_BYTES = 8192;
@@ -72,7 +69,13 @@ async function resolved(
 }
 
 try {
-  const parsed = invocationOf(process.argv.slice(2));
+  const args = process.argv.slice(2);
+  // The guide explains the command, so it is answered before configuration, socket or refusal.
+  if (helpRequested(args)) {
+    process.stdout.write(`${HELP}\n`);
+    process.exit(0);
+  }
+  const parsed = invocationOf(args);
   // The new Emacs mode announces itself before any socket resolution; `--emacs` never does.
   const negotiated = parsed.mode === undefined && parsed.presentation === "emacs-v1";
   if (negotiated) {

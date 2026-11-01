@@ -510,6 +510,61 @@ It also says C-c C-e is the transcript's way back to the draft."
           (should (string-match-p "C-c C-e" text))))
       (kill-buffer (help-buffer)))))
 
+;;; SL-013 PHASE-07: the major mode's docstring is the operator's key list
+
+(defun malebolge-test--bound-keys (map &optional prefix)
+  "The key sequences MAP binds, spelled as `key-description' spells them.
+PREFIX is the sequence that reaches MAP, empty at the top.  An entry
+bound to a keymap is a prefix key and is walked; `remap' is skipped,
+because it rebinds one of comint's own keys to a refusal rather than
+offering the operator a control of its own."
+  (let (keys)
+    (map-keymap
+     (lambda (event definition)
+       (let ((sequence (vconcat prefix (vector event))))
+         (cond ((eq event 'remap))
+               ((keymapp definition)
+                (setq keys (append keys
+                                   (malebolge-test--bound-keys
+                                    definition sequence))))
+               (t (push (key-description sequence) keys)))))
+     map)
+    keys))
+
+(ert-deftest malebolge-mode-docstring-names-every-bound-key ()
+  "Every key either mode map binds is named in the transcript docstring.
+`C-h m' shows that docstring to the operator, so a control added to a
+map and not to the docstring is one they only find by accident.  The
+walk reaches the leaves under the C-c prefix, and skips the keys comint
+owns that the transcript remaps to a refusal."
+  (let ((doc (documentation 'malebolge-transcript-mode))
+        (transcript (malebolge-test--bound-keys
+                     malebolge-transcript-mode-map))
+        (draft (malebolge-test--bound-keys malebolge-draft-mode-map)))
+    (should (stringp doc))
+    ;; A walk that returned nothing, or that named only the C-c prefix,
+    ;; would make the loop below vacuous: these two fix its floor.
+    (should (member "C-c C-c" transcript))
+    (should (member "RET" transcript))
+    ;; The transcript binds one key the draft does not, and the walk tells
+    ;; the two maps apart rather than reporting a union of them.
+    (should (member "C-c C-e" transcript))
+    (should-not (member "C-c C-e" draft))
+    (should (member "C-c C-c" draft))
+    (dolist (key (append transcript draft))
+      (should (string-match-p (regexp-quote key) doc)))
+    ;; A header line shows the one-line summary rather than the docstring, so
+    ;; every control it claims is one the matching map binds.  RET is the
+    ;; docstring's alone: no summary offers it.
+    (dolist (key draft)
+      (when (string-prefix-p "C-c " key)
+        (should (string-match-p (regexp-quote key)
+                                malebolge--draft-key-summary))))
+    (dolist (key transcript)
+      (when (string-prefix-p "C-c " key)
+        (should (string-match-p (regexp-quote key)
+                                malebolge--transcript-key-summary))))))
+
 (ert-deftest malebolge-draft-survives-process-exit ()
   "The draft, and its text, outlive the attach process."
   (malebolge-test--with-session

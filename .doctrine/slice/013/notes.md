@@ -1037,3 +1037,62 @@ from the phase's start marker to HEAD, which here swept in ISS-010's
 `doctrine slice conformance 13` now exits 0; its 26 undeclared paths are other
 slices' artefacts riding inside *earlier* phase spans plus this slice's own
 `research/` and `notes.md`, which are deliberately not selectors.
+
+### PHASE-07 landed: the CLI explains itself, and the docs match
+
+- `src/attach-invocation.ts` now owns the grammar's prose: `USAGE` moved here
+  from the entry script, and `HELP` is the guide `--help` prints —
+  WHERE IT CONNECTS, TALKING IN A CONVERSATION, LOOKING AROUND, WRITING A TOPIC,
+  THE TWO EMACS MODES, WHAT YOU TYPE, COMBINATIONS IT REFUSES, LIMITS.
+  `helpRequested` is pure (`args.includes("--help")`); `src/attach-main.ts`
+  prints and exits 0 before config, profile or socket work, so the guide is
+  answered in an environment no client could resolve and over a combination the
+  parser would otherwise refuse.
+- `test/attach-invocation.test.ts` grew the drift guard: every example line the
+  guide shows must parse, every option the parser reads must be demonstrated,
+  and each refusal the grammar implements is pinned with its one-line reason and
+  must have its flags named in the guide. An option or a rule added later fails
+  the suite until the guide says so.
+- `emacs/malebolge.el`: the mode's docstring is the operator's key list, and the
+  Commentary's second copy of that list is gone (D3). The ERT test
+  `malebolge-mode-docstring-names-every-bound-key` walks both live mode maps
+  (`map-keymap`, recursing into prefixes, skipping `remap`), fixes a floor so a
+  vacuous walk cannot pass, tells the two maps apart, and also pins the
+  header-line summaries.
+- `README.md`: steer versus follow-up, host context, the queue's semantics and
+  bounds, the rewritten chooser paragraph (create and edit end the chooser
+  without switching; unsent drafts block a switch), and the attach grammar
+  pointing at `--help` instead of repeating it. ISS-008 is named as open where
+  a toolset is described; no sentence claims isolation.
+
+Two things the net caught:
+
+- The EX-10 door guard (`test/runner/room.test.ts`) failed on the first draft of
+  the help: it named the door file and restated the socket path, which are
+  `config.ts`'s and the door's knowledge, not the parser's. The guide now names
+  the variables and the profile semantics and leaves the path arithmetic where
+  it lives.
+- The TS worker's run died to a transport reset mid-verification, leaving one
+  `describe` broken: `it.each` rows were arrays of strings, so each case was
+  spread into several arguments (`args` arrived as `"--new"`, or `undefined`),
+  and one expectation asserted help for a command line with no `--help`. Rows
+  are single-element now and that expectation is `false` with a name that says
+  why.
+
+### Open: a steer is only a steer on the wire
+
+`src/daemon.ts`'s `submitInput` builds its submission from `content` and
+`requestId` alone -- it never carries `message.mode` into the submission's
+`whenBusy` -- so pi-durable records every operator input as a follow-up and the
+queue row says follow-up even when the Emacs client sent `mode: "steer"`. The
+client-side half is real and proven (`C-c C-c` frames carry steer, and the mode
+is in the request-id digest), and PHASE-06's VT-1/VT-2 proved exactly that
+frame, so nothing claimed there is wrong -- but EX-2's "C-c C-c steers" is
+true of the client and the transport only, not of the daemon's durable record.
+The README and help were written to claim the mode's place in submission
+identity and never a behavioural difference at the daemon.
+
+Fix is small and local -- `whenBusy` from `mode` in `submitInput`, `"steer"`
+being a value the durable submission already accepts (`src/runner/warning.ts`
+sends one) -- but it is daemon behaviour in a phase chartered for help and
+evidence, so it waits on the operator rather than riding this commit.
