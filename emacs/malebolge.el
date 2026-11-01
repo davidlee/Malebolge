@@ -750,7 +750,7 @@ protocol: %s" reason)
     (set-process-filter process #'malebolge--receive)
     (set-process-sentinel process #'malebolge--sentinel)
     (malebolge--set-state
-     :timer (run-at-time malebolge--startup-timeout nil
+     :timer (run-at-time malebolge-startup-timeout nil
                          (apply-partially #'malebolge--startup-expired
                                           process generation)))))
 
