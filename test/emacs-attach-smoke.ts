@@ -686,7 +686,7 @@ async function checkDraftDuringStream(dir: string): Promise<void> {
   const fake = await fakeDaemon(
     join(dir, "live.sock"),
     received,
-    { type: "attached", conversation: 1 },
+    { type: "attached", conversation: 1, capabilities: CAPABILITIES },
     async (socket) => {
       socket.write(
         encodeLine(snapshotOf([userEntry(BEFORE, "u-0"), assistantEntry(BEFORE, "a-0")])),
@@ -735,7 +735,7 @@ async function checkReattach(dir: string): Promise<void> {
   const fake = await fakeDaemon(
     join(dir, "reattach.sock"),
     received,
-    { type: "attached", conversation: 1 },
+    { type: "attached", conversation: 1, capabilities: CAPABILITIES },
     (socket) => {
       socket.write(
         encodeLine(
@@ -823,7 +823,7 @@ async function checkTargetedAttach(dir: string): Promise<void> {
   const fake = await fakeDaemon(
     join(dir, "targeted.sock"),
     received,
-    { type: "attached", conversation: CHOSEN },
+    { type: "attached", conversation: CHOSEN, capabilities: CAPABILITIES },
     (socket) => {
       socket.write(encodeLine(snapshotOf([assistantEntry(AFTER, "a-target")])));
     },
@@ -864,7 +864,7 @@ async function checkNewInTopic(dir: string): Promise<void> {
   const fake = await fakeDaemon(
     join(dir, "new-topic.sock"),
     received,
-    { type: "attached", conversation: NEW_ID },
+    { type: "attached", conversation: NEW_ID, capabilities: CAPABILITIES },
     (socket) => {
       socket.write(encodeLine(snapshotOf([assistantEntry(AFTER, "a-topic")])));
     },
