@@ -811,3 +811,55 @@ Status stays `in_progress`: `just ert` and `just smoke` still need a host.
 - PHASE-06 (half A, defect 2) — decided: leave smoke check 3 (terminal line
   client) unnegotiated rather than granting `sl013-v1` to all five fixtures
   the charter named; it is the smoke's only non-negotiating client.
+
+### PHASE-06 half A verified on the host
+
+PHASE-06 remains `in_progress`: half A (the negotiated transport) is now
+verified by the operator's own gates, half B (topic workflows, steer/follow-up,
+host-context header) is not started.
+
+- `just smoke` → nine `ok -` lines, `smoke passed` at `7eb5258`.
+- `just ert` → 169 tests, 34 unexpected, **all `(mail)`** — the recorded
+  107/141 baseline, i.e. `test/malebolge-ert.el` clean. Measured at `a45c634`;
+  `ce03c2c` then touched `malebolge--stderr-text`/`--diagnostic-lines`, so one
+  more ERT run at the half-A tip is owed before half B builds on it.
+
+Seven defects were found and fixed by standing the host gates up, and none of
+them was reachable from this jail — worth keeping, because the same classes will
+bite again:
+
+- `9518f0a` — `(require 'special-mode)` aborts every load: `special-mode` is a
+  major mode in preloaded `simple.el` with no feature of its own.
+- `e8ff468` — the hello timer read `malebolge--startup-timeout`; the defcustom
+  is `malebolge-startup-timeout`. One void variable failed 96 deftests and the
+  smoke, because every attach arms that timer.
+- `a45c634` — the request id minted a fresh nonce per call, so an identical
+  retained snapshot got a new id each send: the tracked entry never matched, an
+  explicit resend was refused as "still awaiting its acknowledgement", and the
+  cross-target guard never ran. The id now takes an optional nonce and a tracked
+  entry reuses the nonce it was minted with.
+- `220ca67` (the charter's fix) + `ce03c2c` (the seat's correction) — the framed
+  client shared a pty with the record channel, so `[status] connected` on stderr
+  was parsed as a record. The streams are separate now; notices travel as `text`
+  records so the transcript matches `--emacs`, and genuine diagnostics stay on
+  stderr, shown at a startup failure or a stop and escaped line by line.
+- `3d33001`, `4145a67`, `7eb5258` — three stale smoke fixtures: the client now
+  negotiates on every attach, so the fake daemons must grant `sl013-v1`, an
+  input frame on a granted connection carries a request id, and an attach frame
+  carries `capabilities`. Check 3 stays the deliberate unnegotiated control.
+
+Static checks that paid for themselves and stay useful until emacs is available
+in a jail: a paren/bracket balance checker and a "every `malebolge*` identifier
+used as a value is defined" checker over `emacs/malebolge.el` (both throwaway,
+`/tmp`). The first caught nothing; the second would have caught the void
+variable. Neither can catch arity or behaviour — only the host can, so every
+Emacs change still owes a host run.
+
+- PHASE-06 — decided: notices are transcript text (`text` records) and
+  diagnostics are stderr, rather than moving every client message to stderr;
+  transcript parity with `--emacs` is an EX-3 requirement, and a stop-diagnostics
+  dump on every detach was the visible symptom of getting it wrong.
+- PHASE-06 — decided: the seat made the `a45c634`, `ce03c2c`, `4145a67` and
+  `7eb5258` corrections directly rather than chartering; each was localised by
+  reading the failing assertion, and a 20-minute charter to change four lines is
+  worse for the tree than the edit.
