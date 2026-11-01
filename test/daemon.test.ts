@@ -14,6 +14,7 @@ import {
   type Conversation,
   type ConversationId,
   type EntryRecord,
+  type JsonObject,
   MemoryStorage,
   type Submission,
   type SubmissionRecord,
@@ -1756,6 +1757,50 @@ describe("daemon", () => {
       return path;
     };
 
+    /** Whether `value` is an event carrying an entry of `kind` (the wire's own event shape). */
+    const carriesKind = (value: unknown, kind: string): boolean => {
+      if (!isRecord(value)) {
+        return false;
+      }
+      const { entry } = value;
+      if (!isRecord(entry)) {
+        return false;
+      }
+      const { kind: entryKind } = entry;
+      return entryKind === kind;
+    };
+
+    /**
+     * Waits until `client` was sent `count` events carrying a host-context entry. The
+     * daemon applies an observed entry to its comparison before it writes the event, so
+     * the event is the barrier: once it arrived, the observation has happened.
+     */
+    const contextEventsAwaiting = async (
+      client: LineClient<Printable>,
+      count: number,
+    ): Promise<void> => {
+      await vi.waitFor(() => {
+        expect(
+          client.received().filter((event) => carriesKind(event, HOST_CONTEXT_KIND)),
+        ).toHaveLength(count);
+      });
+    };
+
+    /**
+     * A host-context entry appended by another writer, as a model-visible input: the
+     * daemon's own note writer is not the only producer of this kind (design sec-host-context).
+     */
+    const externalNote = async (data: JsonObject): Promise<void> => {
+      await test.root.submit(
+        {
+          type: "input",
+          content: JSON.stringify(data),
+          entry: { kind: HOST_CONTEXT_KIND, data },
+        },
+        context,
+      );
+    };
+
     /** The statuses the daemon may report; a frame outside this set is not readable. */
     const ADMISSION_STATUSES: readonly string[] = [
       "refused",
@@ -2346,6 +2391,203 @@ describe("daemon", () => {
           preceding = undefined;
         }
       }
+    });
+
+    it("sends a fresh note when a reconnect binds the conversation again", async () => {
+      await start();
+      answering();
+      const live = await negotiatedAttach();
+      const first = { content: "one", mode: "followUp", hostContext: "/tmp/a" } as const;
+      live.client.send({ type: "input", ...first, requestId: requestIdFor(first) });
+      await admissionsAwaiting(live.client, requestIdFor(first));
+      await vi.waitFor(async () => {
+        expect(await notes()).toHaveLength(1);
+      });
+      // The daemon's own observation of that note, before a second binding intervenes.
+      await contextEventsAwaiting(live.client, 1);
+
+      // A reconnect: another connection binds the same conversation.
+      const reconnected = await negotiatedAttach();
+      expect(reconnected.attached.conversation).toBe(test.root.id);
+
+      const second = { content: "two", mode: "followUp", hostContext: "/tmp/a" } as const;
+      live.client.send({ type: "input", ...second, requestId: requestIdFor(second) });
+      await admissionsAwaiting(live.client, requestIdFor(second));
+      await vi.waitFor(async () => {
+        expect((await notes()).map(notePath)).toEqual(["/tmp/a", "/tmp/a"]);
+      });
+      await contextEventsAwaiting(live.client, 2);
+
+      // One-shot: that note was established, so the same path on the live connection needs none.
+      const third = { content: "three", mode: "followUp", hostContext: "/tmp/a" } as const;
+      live.client.send({ type: "input", ...third, requestId: requestIdFor(third) });
+      await admissionsAwaiting(live.client, requestIdFor(third));
+      await vi.waitFor(async () => {
+        expect(await inputs()).toHaveLength(3);
+      });
+      expect((await notes()).map(notePath)).toEqual(["/tmp/a", "/tmp/a"]);
+    });
+
+    it("sends a fresh note after an abort, then none for the same path", async () => {
+      await start();
+      answering();
+      const { client } = await negotiatedAttach();
+      const first = { content: "before", mode: "followUp", hostContext: "/tmp/a" } as const;
+      client.send({ type: "input", ...first, requestId: requestIdFor(first) });
+      await admissionsAwaiting(client, requestIdFor(first));
+      await vi.waitFor(async () => {
+        expect(await notes()).toHaveLength(1);
+      });
+      await contextEventsAwaiting(client, 1);
+
+      // The daemon's lines are ordered on this connection: the abort is admitted before
+      // the input behind it, and the invalidation it makes already holds.
+      client.send({ type: "abort" });
+      const second = { content: "after", mode: "followUp", hostContext: "/tmp/a" } as const;
+      client.send({ type: "input", ...second, requestId: requestIdFor(second) });
+      await admissionsAwaiting(client, requestIdFor(second));
+      await vi.waitFor(async () => {
+        expect((await notes()).map(notePath)).toEqual(["/tmp/a", "/tmp/a"]);
+      });
+      await contextEventsAwaiting(client, 2);
+
+      const third = { content: "again", mode: "followUp", hostContext: "/tmp/a" } as const;
+      client.send({ type: "input", ...third, requestId: requestIdFor(third) });
+      await admissionsAwaiting(client, requestIdFor(third));
+      await vi.waitFor(async () => {
+        expect(await inputs()).toHaveLength(3);
+      });
+      expect((await notes()).map(notePath)).toEqual(["/tmp/a", "/tmp/a"]);
+    });
+
+    it("sends a fresh note after a compaction, then none for the same path", async () => {
+      await start();
+      answering();
+      const { client } = await negotiatedAttach();
+      const first = { content: "before", mode: "followUp", hostContext: "/tmp/a" } as const;
+      client.send({ type: "input", ...first, requestId: requestIdFor(first) });
+      await admissionsAwaiting(client, requestIdFor(first));
+      await vi.waitFor(async () => {
+        expect(await notes()).toHaveLength(1);
+      });
+      await contextEventsAwaiting(client, 1);
+
+      // Whether the compaction summarises anything is not this test's claim: only that
+      // the comparison is unknown again once it was asked for.
+      client.send({ type: "compact" });
+      const second = { content: "after", mode: "followUp", hostContext: "/tmp/a" } as const;
+      client.send({ type: "input", ...second, requestId: requestIdFor(second) });
+      await admissionsAwaiting(client, requestIdFor(second));
+      await vi.waitFor(async () => {
+        expect((await notes()).map(notePath)).toEqual(["/tmp/a", "/tmp/a"]);
+      });
+      await contextEventsAwaiting(client, 2);
+
+      const third = { content: "again", mode: "followUp", hostContext: "/tmp/a" } as const;
+      client.send({ type: "input", ...third, requestId: requestIdFor(third) });
+      await admissionsAwaiting(client, requestIdFor(third));
+      await vi.waitFor(async () => {
+        expect(await inputs()).toHaveLength(3);
+      });
+      expect((await notes()).map(notePath)).toEqual(["/tmp/a", "/tmp/a"]);
+    });
+
+    it("takes another writer's observed host-context entry as the conversation's context", async () => {
+      await start();
+      answering();
+      const { client } = await negotiatedAttach();
+      const own = { content: "own", mode: "followUp", hostContext: "/tmp/a" } as const;
+      client.send({ type: "input", ...own, requestId: requestIdFor(own) });
+      await admissionsAwaiting(client, requestIdFor(own));
+      await vi.waitFor(async () => {
+        expect(await notes()).toHaveLength(1);
+      });
+      await contextEventsAwaiting(client, 1);
+
+      await externalNote({ host: { path: "/tmp/ext" } });
+      await contextEventsAwaiting(client, 2);
+
+      // The comparison follows the observed entry: the same path needs no note of its own.
+      const observed = { content: "observed", mode: "followUp", hostContext: "/tmp/ext" } as const;
+      client.send({ type: "input", ...observed, requestId: requestIdFor(observed) });
+      await admissionsAwaiting(client, requestIdFor(observed));
+      await vi.waitFor(async () => {
+        expect(await inputs()).toHaveLength(2);
+      });
+      expect((await notes()).map(notePath)).toEqual(["/tmp/a", "/tmp/ext"]);
+
+      // A path other than the observed one still needs its own note.
+      const other = { content: "other", mode: "followUp", hostContext: "/tmp/a" } as const;
+      client.send({ type: "input", ...other, requestId: requestIdFor(other) });
+      await admissionsAwaiting(client, requestIdFor(other));
+      await vi.waitFor(async () => {
+        expect((await notes()).map(notePath)).toEqual(["/tmp/a", "/tmp/ext", "/tmp/a"]);
+      });
+    });
+
+    it("invalidates the comparison when an observed host-context entry is unreadable", async () => {
+      await start();
+      answering();
+      const { client } = await negotiatedAttach();
+      const first = { content: "before", mode: "followUp", hostContext: "/tmp/a" } as const;
+      client.send({ type: "input", ...first, requestId: requestIdFor(first) });
+      await admissionsAwaiting(client, requestIdFor(first));
+      await vi.waitFor(async () => {
+        expect(await notes()).toHaveLength(1);
+      });
+      await contextEventsAwaiting(client, 1);
+
+      // Model-visible, of the note's kind, and its value is one this code cannot read.
+      await externalNote({ host: { path: 42 } });
+      await contextEventsAwaiting(client, 2);
+
+      const again = { content: "again", mode: "followUp", hostContext: "/tmp/a" } as const;
+      client.send({ type: "input", ...again, requestId: requestIdFor(again) });
+      await admissionsAwaiting(client, requestIdFor(again));
+      await vi.waitFor(async () => {
+        expect(await notes()).toHaveLength(3);
+      });
+      // The daemon's own note, the unreadable entry as the other writer left it, then a
+      // fresh note: the unreadable value invalidated the comparison rather than being read.
+      expect((await notes()).map((entry) => entry.data)).toEqual([
+        { host: { path: "/tmp/a" } },
+        { host: { path: 42 } },
+        { host: { path: "/tmp/a" } },
+      ]);
+    });
+
+    it("sends a fresh note after a daemon restart, then none for the same path", async () => {
+      await start();
+      answering();
+      const first = await negotiatedAttach();
+      const before = { content: "before", mode: "followUp", hostContext: "/tmp/a" } as const;
+      first.client.send({ type: "input", ...before, requestId: requestIdFor(before) });
+      await admissionsAwaiting(first.client, requestIdFor(before));
+      await vi.waitFor(async () => {
+        expect(await notes()).toHaveLength(1);
+      });
+
+      // A restart: a new daemon over the same store, whose memory of the conversation is none.
+      await daemon.close();
+      daemon = await serveSession(Promise.resolve(test), noGate);
+      const second = await negotiatedAttach();
+      expect(second.attached.conversation).toBe(test.root.id);
+
+      const after = { content: "after", mode: "followUp", hostContext: "/tmp/a" } as const;
+      second.client.send({ type: "input", ...after, requestId: requestIdFor(after) });
+      await admissionsAwaiting(second.client, requestIdFor(after));
+      await vi.waitFor(async () => {
+        expect((await notes()).map(notePath)).toEqual(["/tmp/a", "/tmp/a"]);
+      });
+      await contextEventsAwaiting(second.client, 1);
+
+      const third = { content: "again", mode: "followUp", hostContext: "/tmp/a" } as const;
+      second.client.send({ type: "input", ...third, requestId: requestIdFor(third) });
+      await admissionsAwaiting(second.client, requestIdFor(third));
+      await vi.waitFor(async () => {
+        expect(await inputs()).toHaveLength(3);
+      });
+      expect((await notes()).map(notePath)).toEqual(["/tmp/a", "/tmp/a"]);
     });
 
     // Notes are writes of their own kind, so the human origin a conversation's turn

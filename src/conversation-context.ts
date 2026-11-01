@@ -11,10 +11,12 @@
 import {
   type ConversationId,
   defineExtension,
+  type EntryRecord,
   type Extension,
   section,
 } from "@earendil-works/pi-durable";
 import type { Profile } from "./config.ts";
+import { isRecord } from "./json.ts";
 import { type IndexEntry, type IndexReader, readIndex, storedEntry } from "./topics.ts";
 
 /** A conversation as its tools and prompt see it: the id, and the entry when the index has one. */
@@ -126,6 +128,30 @@ export interface HostContextNote {
 export function hostContextNote(hostContext: string | null): HostContextNote {
   const data = { host: { path: hostContext } };
   return { content: JSON.stringify(data), data };
+}
+
+/**
+ * The host context a host-context entry states, when its data is one this code can read:
+ * null for an explicit clear, the path for a selection, undefined when unreadable.
+ *
+ * Only `entry.data` is read, the value the writer attached: a note's model text is free
+ * text as far as this code is concerned, and parsing it would believe a string that only
+ * looks like a note.
+ */
+export function hostContextOfEntry(entry: EntryRecord): string | null | undefined {
+  const { data } = entry;
+  if (!isRecord(data)) {
+    return undefined;
+  }
+  const { host } = data;
+  if (!isRecord(host)) {
+    return undefined;
+  }
+  const { path } = host;
+  if (path === null) {
+    return null;
+  }
+  return typeof path === "string" ? path : undefined;
 }
 
 /**

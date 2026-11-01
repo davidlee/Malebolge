@@ -6,16 +6,23 @@
 
 import type { Socket } from "node:net";
 import type {
+  AgentEvent,
   AgentEventStream,
   Conversation,
   ConversationId,
+  EntryRecord,
   Submission,
   SubmissionRecord,
 } from "@earendil-works/pi-durable";
 import type { Profile } from "./config.ts";
 import { answer, errorMessage, fail, write, writeError } from "./connection-reply.ts";
 import { context } from "./context.ts";
-import { HOST_CONTEXT_KIND, hostContextNote, HostContextLedger } from "./conversation-context.ts";
+import {
+  HOST_CONTEXT_KIND,
+  HostContextLedger,
+  hostContextNote,
+  hostContextOfEntry,
+} from "./conversation-context.ts";
 import type { ConversationPage, Conversations } from "./conversations.ts";
 import { lineSplitter } from "./ndjson.ts";
 import {
@@ -294,6 +301,53 @@ function admission(
   write(state, frame);
 }
 
+/** The entry an event reports, for the three events that carry an appended one. */
+function appendedEntry(event: AgentEvent): EntryRecord | undefined {
+  if (event.type === "entry_appended" || event.type === "message_end") {
+    return event.entry;
+  }
+  return event.type === "tool_execution_end" ? event.entry : undefined;
+}
+
+/**
+ * One streamed event of `id`'s conversation, applied to the host-context comparison (design
+ * sec-host-context).
+ *
+ * The event stream carries no authorship — only an optional `byTaskId`, which an operator's
+ * note never has — so this cannot tell this daemon's own note from another writer's. It does
+ * not need to: an appended, model-visible host-context entry states the last context the
+ * conversation actually received, whichever writer placed it, so its own path is evidence of
+ * what reached the conversation rather than a belief about what was sent. What it does not
+ * state — a value this code cannot read — establishes nothing, as a lost observation does
+ * not, and both invalidate instead.
+ */
+function observeHostContext(
+  ledger: HostContextLedger,
+  id: ConversationId,
+  event: AgentEvent,
+): void {
+  if (event.type === "snapshot") {
+    // The overflow replacement, never the stream's own initial snapshot: the batches it
+    // replaced were not delivered entry by entry, so no order of them survives.
+    ledger.invalidated(id);
+    return;
+  }
+  const entry = appendedEntry(event);
+  if (entry?.kind !== HOST_CONTEXT_KIND) {
+    return;
+  }
+  if (entry.model === undefined) {
+    // A display-only write of this kind never reached the model: it states no context.
+    return;
+  }
+  const hostContext = hostContextOfEntry(entry);
+  if (hostContext === undefined) {
+    ledger.invalidated(id);
+    return;
+  }
+  ledger.recorded(id, hostContext);
+}
+
 /**
  * `work` after every earlier context-bearing submission into `id`, and before every
  * later one: this daemon-wide chain is what keeps two attachments' note and input pairs
@@ -363,10 +417,18 @@ async function act(
       await state.onOperatorInput?.(conversation.id);
       return;
     case "abort":
-      await conversation.abort(context);
+      await serialized(state.shared.chains, conversation.id, async () => {
+        // A cancellation withdraws what the conversation held: its last context is unknown.
+        state.shared.ledger.invalidated(conversation.id);
+        await conversation.abort(context);
+      });
       return;
     case "compact":
-      await conversation.compact(message.instructions, context);
+      await serialized(state.shared.chains, conversation.id, async () => {
+        // A compaction rewrites what the conversation keeps: what it retains is not proved.
+        state.shared.ledger.invalidated(conversation.id);
+        await conversation.compact(message.instructions, context);
+      });
       return;
     case "orient":
       // The daemon's own text: no note, no admission, no operator id.
@@ -406,6 +468,10 @@ async function bind(
     return false;
   }
   state.bound = conversation;
+  // This connection's binding is not the one the comparison was made under: whatever the
+  // conversation last sent is unknown again, and the next context-bearing submission notes
+  // afresh (design sec-host-context). A watch that failed bound nothing and got here never.
+  state.shared.ledger.invalidated(conversation.id);
   if (ack) {
     // `exactOptionalPropertyTypes`: an unindexed conversation's reply has no summary key,
     // and an unnegotiated connection's reply has no capabilities key (design sec-compatibility).
@@ -419,6 +485,8 @@ async function bind(
   write(state, stream.snapshot);
   stream.start((events) => {
     for (const event of events) {
+      // Applied before the write: a client that has the event can rely on the observation.
+      observeHostContext(state.shared.ledger, conversation.id, event);
       write(state, event);
     }
     return Promise.resolve();
