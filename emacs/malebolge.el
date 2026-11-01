@@ -50,6 +50,7 @@
 
 (require 'comint)
 (require 'json)
+(require 'special-mode)
 (require 'subr-x)
 
 (defgroup malebolge nil
@@ -102,6 +103,36 @@
 
 (defconst malebolge-buffer-name "*malebolge*")
 (defconst malebolge-draft-buffer-name "*malebolge-draft*")
+(defconst malebolge-queue-buffer-name "*malebolge-queue*"
+  "Buffer that shows the attached conversation's queue.")
+
+(defcustom malebolge-startup-timeout 10.0
+  "Seconds to wait for the attach client's bounded `hello' record."
+  :type 'number)
+
+(defconst malebolge--record-limit 131073
+  "The most bytes one framed record may occupy, newline included.
+A queue frame is at most 131072 bytes, so anything larger is not a
+record this client can trust.")
+
+(defconst malebolge--digest-prefix "SL013/1\n"
+  "The digest's version line, before its three length-prefixed fields.")
+
+(defconst malebolge--admission-statuses
+  '("refused" "queued" "placed" "done"
+    "unanswered-before-placement" "unanswered-after-placement" "unknown")
+  "The statuses an admission or settlement record may report.")
+
+(defvar malebolge--attachment nil
+  "The current framed attachment's state as a plist, or nil.
+Keys: `:process'; `:phase', one of `starting', `ready' and `failed';
+`:startup', the diagnostics buffered before `hello'; `:buffer', the
+incomplete record; `:pending', the tracked submissions; `:revision';
+`:target', `(PROFILE . CONVERSATION)' once a record names it;
+`:generation'; and `:timer'.")
+
+(defvar malebolge--last-report nil
+  "The last thing this client told the operator about a submission.")
 
 (defconst malebolge--key-summary
   (concat "C-c C-c submit  C-c C-a abort  C-c C-m compact  C-c C-o orient  "
@@ -248,6 +279,565 @@ signal keys are remapped to."
   (interactive)
   (user-error "malebolge: the transcript does not accept input; use C-c C-e and C-c C-c"))
 
+;;; Presentation helpers
+
+(defun malebolge--escape (text)
+  "Return TEXT with its control characters shown, never interpreted."
+  (mapconcat (lambda (char)
+               (cond ((= char ?\n) "\\n")
+                     ((= char ?\t) "\\t")
+                     ((= char ?\r) "\\r")
+                     ((or (< char 32) (= char 127)) (format "\\x%02x" char))
+                     ((and (> char 126) (< char 160)) (format "\\u%04x" char))
+                     (t (char-to-string char))))
+             text ""))
+
+(defun malebolge--summary (text)
+  "TEXT on one line, escaped and shortened for a prompt."
+  (let ((line (malebolge--escape (or text ""))))
+    (if (> (length line) 60) (concat (substring line 0 60) "...") line)))
+
+(defun malebolge--report (template &rest args)
+  "Tell the operator TEMPLATE formatted with ARGS, and remember it."
+  (let ((text (apply #'format template args)))
+    (setq malebolge--last-report text)
+    (message "malebolge: %s" text)))
+
+(defun malebolge--insert-status (text)
+  "Insert TEXT into the transcript as a `[status]' line."
+  (let ((buffer (get-buffer malebolge-buffer-name)))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (let ((inhibit-read-only t))
+          (goto-char (point-max))
+          (insert (format "[status] %s\n" text)))))))
+
+;;; The queue buffer
+
+(defun malebolge--queue-buffer ()
+  "The queue buffer, in `special-mode'."
+  (let ((buffer (get-buffer-create malebolge-queue-buffer-name)))
+    (with-current-buffer buffer
+      (unless (derived-mode-p 'special-mode)
+        (special-mode)))
+    buffer))
+
+(defun malebolge--show-queue-unavailable (reason)
+  "Replace the queue buffer with an explicit unavailable notice."
+  (with-current-buffer (malebolge--queue-buffer)
+    (let ((inhibit-read-only t))
+      (erase-buffer)
+      (insert (format "Queue unavailable: %s\n" reason)))))
+
+(defun malebolge--mode-label (mode)
+  "How a queued input's MODE reads to the operator."
+  (if (equal mode "steer")
+      "steer (waits for a boundary)"
+    "follow-up"))
+
+(defun malebolge--queue-row-line (row)
+  "One line showing ROW, its text escaped and its mode explained."
+  (format "%d\t%s\t%s\t%s%s\n"
+          (alist-get 'submission row)
+          (malebolge--mode-label (alist-get 'mode row))
+          (alist-get 'actor row)
+          (malebolge--escape (alist-get 'text row))
+          (if (eq t (alist-get 'textTruncated row)) " [text truncated]" "")))
+
+(defun malebolge--show-queue (record)
+  "Replace the queue buffer with RECORD's rows and revision."
+  (let ((rows (alist-get 'rows record))
+        (target (malebolge--state :target)))
+    (with-current-buffer (malebolge--queue-buffer)
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert (format "Queue for %s conversation %s: revision %d\n"
+                        (car target) (cdr target) (alist-get 'revision record)))
+        (if (= 0 (length rows))
+            (insert "  (nothing is queued in this conversation)\n")
+          (dotimes (index (length rows))
+            (insert (malebolge--queue-row-line (aref rows index)))))
+        (when (eq t (alist-get 'truncated record))
+          (insert (concat "  (the daemon truncated the list: older queued "
+                          "inputs are not shown)\n")))))))
+
+;;;###autoload
+(defun malebolge-queue ()
+  "Show the attached conversation's queue, as the daemon last reported it."
+  (interactive)
+  (pop-to-buffer (malebolge--queue-buffer)))
+
+;;; The attachment's state
+
+(defun malebolge--state (key)
+  "The current attachment's KEY, or nil when nothing is attached."
+  (plist-get malebolge--attachment key))
+
+(defun malebolge--set-state (key value)
+  "Set the current attachment's KEY to VALUE."
+  (setq malebolge--attachment (plist-put malebolge--attachment key value)))
+
+(defun malebolge--map-pending (function)
+  "Set the tracked submissions to FUNCTION applied to each, in order."
+  (malebolge--set-state :pending (mapcar function (malebolge--state :pending))))
+
+(defun malebolge--mark-unresolved-unknown ()
+  "Mark every unresolved tracked submission unknown, keeping its text."
+  (malebolge--map-pending
+   (lambda (entry)
+     (if (plist-get entry :resolved)
+         entry
+       (plist-put entry :status "unknown")))))
+
+;;; Request identity
+
+(defun malebolge--nonce ()
+  "Return 32 lowercase hex digits: a fresh 128-bit nonce."
+  (apply #'format "%08x%08x%08x%08x"
+         (list (random #x100000000) (random #x100000000)
+               (random #x100000000) (random #x100000000))))
+
+(defun malebolge--field (text)
+  "TEXT as its digest field: its UTF-8 byte length, a colon, then TEXT."
+  (concat (number-to-string (string-bytes (encode-coding-string text 'utf-8)))
+          ":" text))
+
+(defun malebolge--digest (content mode context)
+  "The SHA-256 digest of CONTENT, MODE and CONTEXT, as 64 hex digits.
+CONTEXT is the symbol `absent', the symbol `null', or a string path."
+  (let ((context-field (cond ((eq context 'absent) "A")
+                             ((eq context 'null) "N")
+                             (t (concat "S" context)))))
+    (secure-hash 'sha256
+                 (encode-coding-string
+                  (concat malebolge--digest-prefix
+                          (malebolge--field content)
+                          (malebolge--field mode)
+                          (malebolge--field context-field))
+                  'utf-8))))
+
+(defun malebolge--request-id (content mode context)
+  "The negotiated request id for CONTENT, MODE and CONTEXT.
+A fresh nonce, a period, and the payload's digest: the id is stable
+only for one identical payload."
+  (concat (malebolge--nonce) "." (malebolge--digest content mode context)))
+
+;;; Reading framed records
+
+(defun malebolge--json (line)
+  "LINE parsed as a JSON object in alist form, or nil when it is not one."
+  (condition-case nil
+      (let ((value (json-parse-string line :object-type 'alist)))
+        (and (listp value) (consp value) value))
+    (error nil)))
+
+(defun malebolge--object-p (value)
+  "Whether VALUE is a parsed JSON object in alist form."
+  (and (consp value) (consp (car value))))
+
+(defun malebolge--count-p (value)
+  "Whether VALUE is a positive integer, as every id and revision is."
+  (and (integerp value) (> value 0)))
+
+(defun malebolge--optional-count-p (value)
+  "Whether VALUE is a positive integer or absent, as a frame's ids are."
+  (or (null value) (eq value :null) (malebolge--count-p value)))
+
+(defun malebolge--all-p (predicate values)
+  "Whether PREDICATE holds for every element of the vector VALUES."
+  (let ((index 0)
+        (all t))
+    (while (and all (< index (length values)))
+      (setq all (funcall predicate (aref values index))
+            index (1+ index)))
+    all))
+
+(defun malebolge--hello-p (line)
+  "Whether LINE is the `--emacs-v1' hello record."
+  (let ((record (malebolge--json line)))
+    (and record
+         (equal "hello" (alist-get 'type record))
+         (equal "emacs-v1" (alist-get 'mode record))
+         (equal "sl013-v1" (alist-get 'protocol record)))))
+
+(defun malebolge--receive (process chunk)
+  "Take CHUNK of attach PROCESS's output: startup diagnostics, then records."
+  (when (and malebolge--attachment (eq process (malebolge--state :process)))
+    (malebolge--set-state :buffer (concat (malebolge--state :buffer) chunk))
+    (if (eq (malebolge--state :phase) 'starting)
+        (malebolge--await-hello)
+      (malebolge--read-records))))
+
+(defun malebolge--await-hello ()
+  "Treat the first complete line as the `hello' record, buffering it all."
+  (let ((buffer (malebolge--state :buffer)))
+    (if (not (string-match "\n" buffer))
+        (when (> (string-bytes buffer) malebolge--record-limit)
+          (malebolge--fail-startup "no hello record arrived, only unbounded output"))
+      (let ((line (substring buffer 0 (match-beginning 0))))
+        (malebolge--set-state :buffer (substring buffer (match-end 0)))
+        (malebolge--set-state :startup
+                              (concat (malebolge--state :startup)
+                                      (malebolge--escape line) "\n"))
+        (if (malebolge--hello-p line)
+            (progn
+              (malebolge--cancel-startup-timer)
+              (malebolge--set-state :startup "")
+              (malebolge--set-state :phase 'ready)
+              (malebolge--read-records))
+          (malebolge--fail-startup
+           "the first record was not a hello record"))))))
+
+(defun malebolge--read-records ()
+  "Apply every complete record buffered, keeping an incomplete tail."
+  (let ((more t))
+    (while (and more (eq (malebolge--state :phase) 'ready))
+      (let ((buffer (malebolge--state :buffer)))
+        (if (not (string-match "\n" buffer))
+            (progn
+              (when (> (string-bytes buffer) malebolge--record-limit)
+                (malebolge--set-state :buffer "")
+                (malebolge--fail "a record exceeded the bounded record size"))
+              (setq more nil))
+          (malebolge--set-state :buffer (substring buffer (match-end 0)))
+          (malebolge--handle-record (substring buffer 0 (match-beginning 0))))))))
+
+(defun malebolge--handle-record (line)
+  "Apply one framed record LINE, or stop the attachment as malformed."
+  (let* ((record (malebolge--json line))
+         (type (and record (alist-get 'type record))))
+    (cond
+     ((null record)
+      (malebolge--fail "a record was not a JSON object"))
+     ((equal type "text") (malebolge--apply-text record))
+     ((equal type "queue") (malebolge--apply-queue record))
+     ((or (equal type "admission") (equal type "settlement"))
+      (malebolge--apply-outcome record))
+     (t (malebolge--fail "a record carried an unknown type")))))
+
+(defun malebolge--apply-text (record)
+  "Insert RECORD's text through comint's own output filter."
+  (let ((text (alist-get 'text record))
+        (process (malebolge--state :process))
+        (buffer (get-buffer malebolge-buffer-name)))
+    (if (not (stringp text))
+        (malebolge--fail "a text record carried no text")
+      (when (and (buffer-live-p buffer) (process-live-p process))
+        (with-current-buffer buffer
+          (comint-output-filter process text))))))
+
+(defun malebolge--accepts-p (profile conversation revision)
+  "Whether a record for PROFILE and CONVERSATION at REVISION is ours.
+The first record binds the target; a record for another conversation
+or profile belongs to another attachment and is ignored, and a
+revision at or below the applied one is stale."
+  (let ((target (malebolge--state :target)))
+    (if (and target
+             (not (and (equal profile (car target))
+                       (equal conversation (cdr target)))))
+        nil
+      (unless target
+        (malebolge--set-state :target (cons profile conversation)))
+      (let ((revision-now (malebolge--state :revision)))
+        (when (or (null revision-now) (> revision revision-now))
+          (malebolge--set-state :revision revision)
+          t)))))
+
+(defun malebolge--queue-row-valid-p (row)
+  "Whether ROW is a well-formed queue row."
+  (and (malebolge--object-p row)
+       (malebolge--count-p (alist-get 'submission row))
+       (member (alist-get 'mode row) '("steer" "followUp"))
+       (member (alist-get 'actor row) '("user" "thread" "wake" "unknown"))
+       (stringp (alist-get 'text row))
+       (memq (alist-get 'textTruncated row) '(t :false))))
+
+(defun malebolge--queue-valid-p (record)
+  "Whether RECORD is a well-formed queue record."
+  (let ((rows (alist-get 'rows record)))
+    (and (member (alist-get 'profile record) (list "room" "host"))
+         (malebolge--count-p (alist-get 'conversation record))
+         (malebolge--count-p (alist-get 'revision record))
+         (member (alist-get 'state record) '("ok" "unavailable"))
+         (vectorp rows)
+         (malebolge--all-p #'malebolge--queue-row-valid-p rows)
+         (memq (alist-get 'truncated record) '(t :false)))))
+
+(defun malebolge--apply-queue (record)
+  "Replace the queue buffer with RECORD's rows when it is newer."
+  (if (not (malebolge--queue-valid-p record))
+      (malebolge--fail "a queue record was malformed")
+    (when (malebolge--accepts-p (alist-get 'profile record)
+                                (alist-get 'conversation record)
+                                (alist-get 'revision record))
+      (if (equal "unavailable" (alist-get 'state record))
+          (malebolge--show-queue-unavailable
+           "the daemon could not read the conversation's queue")
+        (malebolge--show-queue record)))))
+
+(defun malebolge--outcome-valid-p (record)
+  "Whether RECORD is a well-formed admission or settlement record."
+  (let ((reason (alist-get 'reason record))
+        (truncated (alist-get 'reasonTruncated record)))
+    (and (member (alist-get 'profile record) (list "room" "host"))
+         (malebolge--count-p (alist-get 'conversation record))
+         (malebolge--count-p (alist-get 'revision record))
+         (stringp (alist-get 'requestId record))
+         (member (alist-get 'status record) malebolge--admission-statuses)
+         (malebolge--optional-count-p (alist-get 'submission record))
+         (malebolge--optional-count-p (alist-get 'entry record))
+         (or (null reason) (eq reason :null) (stringp reason))
+         (or (null truncated) (memq truncated '(t :false :null))))))
+
+(defun malebolge--reason-suffix (record)
+  "RECORD's escaped reason as a suffix for a report, or an empty string."
+  (let ((reason (alist-get 'reason record)))
+    (if (stringp reason)
+        (format " (%s%s)"
+                (malebolge--escape reason)
+                (if (eq t (alist-get 'reasonTruncated record)) ", truncated" ""))
+      "")))
+
+(defun malebolge--outcome-sentence (status record)
+  "One sentence saying what STATUS means, given RECORD."
+  (pcase status
+    ("queued" "queued: it waits for a boundary, and is not delivered")
+    ("placed" "placed in the conversation; not yet delivered")
+    ("done" "done")
+    ("refused" (concat "refused by the daemon; nothing was submitted"
+                       (malebolge--reason-suffix record)))
+    ("unanswered-before-placement"
+     (concat "no record of it was placed; recover it if you want it sent"
+             (malebolge--reason-suffix record)))
+    ("unanswered-after-placement"
+     (concat "it was placed before its outcome became unknown"
+             (malebolge--reason-suffix record)))
+    (_ (concat "the outcome is unknown; do not assume it was sent"
+               (malebolge--reason-suffix record)))))
+
+(defun malebolge--apply-status (entry record)
+  "Record RECORD's status on ENTRY, clearing only an unchanged draft."
+  (let* ((status (alist-get 'status record))
+         (snapshot (plist-get entry :snapshot))
+         (draft (get-buffer malebolge-draft-buffer-name))
+         (admitted (member status '("queued" "placed" "done")))
+         (cleared (plist-get entry :cleared))
+         (unchanged (and (buffer-live-p draft)
+                         (with-current-buffer draft
+                           (equal snapshot
+                                  (buffer-substring-no-properties
+                                   (point-min) (point-max))))))
+         (entry (plist-put entry :status status))
+         (entry (plist-put entry :profile (alist-get 'profile record)))
+         (entry (plist-put entry :conversation
+                           (alist-get 'conversation record)))
+         (notice (malebolge--outcome-sentence status record)))
+    (cond
+     ((not admitted) nil)
+     ((or cleared unchanged)
+      (when (and (not cleared) unchanged)
+        (with-current-buffer draft (erase-buffer))
+        (setq entry (plist-put entry :cleared t)))
+      (setq notice (format "%s; the draft is clear" notice)))
+     (t
+      (setq entry (plist-put entry :retained snapshot))
+      (setq notice (format "%s; your newer draft text is kept" notice))))
+    (malebolge--report "%s" notice)
+    (plist-put entry :resolved
+               (not (member status '("queued" "unanswered-before-placement"
+                                     "unanswered-after-placement" "unknown"))))))
+
+(defun malebolge--apply-outcome (record)
+  "Apply RECORD's admission or settlement status to its tracked submission."
+  (if (not (malebolge--outcome-valid-p record))
+      (malebolge--fail "an admission or settlement record was malformed")
+    (when (malebolge--accepts-p (alist-get 'profile record)
+                                (alist-get 'conversation record)
+                                (alist-get 'revision record))
+      (let ((request-id (alist-get 'requestId record)))
+        (malebolge--map-pending
+         (lambda (entry)
+           (if (equal request-id (plist-get entry :request-id))
+               (malebolge--apply-status entry record)
+             entry)))))))
+
+;;; Starting, stopping and timing out
+
+(defun malebolge--cancel-startup-timer ()
+  "Cancel the pending startup timeout, if any."
+  (let ((timer (malebolge--state :timer)))
+    (when (timerp timer) (cancel-timer timer))
+    (malebolge--set-state :timer nil)))
+
+(defun malebolge--startup-failure-lines (reason diagnostics)
+  "The transcript lines a startup failure shows for REASON and DIAGNOSTICS."
+  (let ((lines (list (format "malebolge-attach did not start the framed \
+protocol: %s" reason)
+                     (concat "update malebolge-attach and restart the daemon so it "
+                             "supports --emacs-v1; the draft is kept"))))
+    (when (and (stringp diagnostics)
+               (not (string-empty-p (string-trim diagnostics))))
+      (setq lines (append lines
+                          (list "the client said:")
+                          (mapcar (lambda (line) (concat "  " line))
+                                  (split-string (string-trim diagnostics)
+                                                "\n" t)))))
+    lines))
+
+(defun malebolge--stop (reason lines)
+  "End this framed attachment for REASON, showing LINES and keeping copies."
+  (unless (eq (malebolge--state :phase) 'failed)
+    (malebolge--set-state :phase 'failed)
+    (malebolge--cancel-startup-timer)
+    (malebolge--mark-unresolved-unknown)
+    (malebolge--show-queue-unavailable reason)
+    (malebolge--set-state :buffer "")
+    (let ((process (malebolge--state :process)))
+      (malebolge--set-state :process nil)
+      (when (process-live-p process) (delete-process process)))
+    (dolist (line lines) (malebolge--insert-status line))
+    (malebolge--report "%s" reason)))
+
+(defun malebolge--fail (reason)
+  "Stop the attachment for REASON: a malformed record, or a lost queue."
+  (malebolge--stop reason
+                   (list (format "the attachment stopped: %s" reason)
+                         "no further outcome will arrive; retained texts are kept")))
+
+(defun malebolge--fail-startup (reason)
+  "Stop the attachment because the client never started, for REASON."
+  (malebolge--stop reason
+                   (malebolge--startup-failure-lines
+                    reason (malebolge--state :startup))))
+
+(defun malebolge--startup-expired (process generation)
+  "Stop an attachment that never got its hello: PROCESS, GENERATION."
+  (when (and malebolge--attachment
+             (eq process (malebolge--state :process))
+             (equal generation (malebolge--state :generation))
+             (eq (malebolge--state :phase) 'starting))
+    (malebolge--fail-startup
+     (format "no hello record arrived within %s seconds" malebolge-startup-timeout))))
+
+(defun malebolge--sentinel (process _event)
+  "Handle PROCESS's exit for the framed attachment."
+  (when (and malebolge--attachment (eq process (malebolge--state :process)))
+    (unless (process-live-p process)
+      (pcase (malebolge--state :phase)
+        ('starting
+         (malebolge--fail-startup "the attach client exited before its hello record"))
+        ('ready
+         (if (string-empty-p (malebolge--state :buffer))
+             (malebolge--stop
+              "the attachment ended, so no further outcome will arrive"
+              '("the attachment ended; the queue view is no longer live"))
+           (malebolge--fail
+            "the attachment ended with an incomplete final record")))))))
+
+(defun malebolge--begin (process)
+  "Start framing PROCESS's output as the attached `--emacs-v1' client."
+  (setq malebolge--last-report nil)
+  (let ((generation (1+ (or (plist-get malebolge--attachment :generation) 0))))
+    (setq malebolge--attachment
+          (list :process process :phase 'starting :startup "" :buffer ""
+                :pending nil :revision nil :target nil
+                :generation generation :timer nil))
+    (malebolge--show-queue-unavailable "this attachment has shown no queue yet")
+    (set-process-filter process #'malebolge--receive)
+    (set-process-sentinel process #'malebolge--sentinel)
+    (malebolge--set-state
+     :timer (run-at-time malebolge--startup-timeout nil
+                         (apply-partially #'malebolge--startup-expired
+                                          process generation)))))
+
+;;; Tracking one submitted snapshot
+
+(defun malebolge--pending-for (request-id)
+  "The tracked submission whose request id is REQUEST-ID, or nil."
+  (let (found)
+    (dolist (entry (malebolge--state :pending) found)
+      (when (equal request-id (plist-get entry :request-id))
+        (setq found entry)))))
+
+(defun malebolge--awaiting-submission-p ()
+  "Whether a tracked submission has not been acknowledged at all yet."
+  (let ((awaiting nil))
+    (dolist (entry (malebolge--state :pending) awaiting)
+      (when (null (plist-get entry :status)) (setq awaiting t)))))
+
+(defun malebolge--entry-target-label (entry)
+  "How ENTRY's bound target reads in a message."
+  (let ((profile (plist-get entry :profile))
+        (conversation (plist-get entry :conversation)))
+    (if (and profile conversation)
+        (format "%s conversation %s" profile conversation)
+      "an earlier attachment")))
+
+(defun malebolge--target-agrees-p (entry)
+  "Whether ENTRY's submission may be resent on the current attachment."
+  (let ((target (malebolge--state :target)))
+    (or (equal (plist-get entry :generation) (malebolge--state :generation))
+        (and target
+             (equal (plist-get entry :profile) (car target))
+             (equal (plist-get entry :conversation) (cdr target))))))
+
+(defun malebolge--send-snapshot (text)
+  "Send TEXT as one operator input, tracking it until an outcome."
+  (let* ((request-id (malebolge--request-id text "followUp" 'absent))
+         (entry (malebolge--pending-for request-id)))
+    (cond
+     ((and entry (not (plist-get entry :resolved)))
+      (unless (malebolge--target-agrees-p entry)
+        (user-error "malebolge: that submission belongs to %s, not to this \
+attachment; its text is kept" (malebolge--entry-target-label entry)))
+      (malebolge--send-frame (list :type "input" :content text
+                                  :requestId request-id))
+      (malebolge--report "resent the same submission; waiting for the daemon"))
+     ((malebolge--awaiting-submission-p)
+      (user-error "malebolge: a submission is still awaiting its \
+acknowledgement; send the same text to resend it, or M-x malebolge-recover"))
+     (t
+      (malebolge--send-frame (list :type "input" :content text
+                                  :requestId request-id))
+      (malebolge--set-state
+       :pending (append (malebolge--state :pending)
+                        (list (list :request-id request-id
+                                    :snapshot text
+                                    :mode "followUp"
+                                    :context 'absent
+                                    :generation (malebolge--state :generation)
+                                    :profile nil :conversation nil
+                                    :status nil :cleared nil
+                                    :resolved nil))))
+      (malebolge--report "sent %d characters; waiting for the daemon to admit them"
+                         (length text))))))
+
+;;;###autoload
+(defun malebolge-recover ()
+  "Restore a retained submission's text to the draft, without sending it."
+  (interactive)
+  (let ((entries (malebolge--state :pending)))
+    (unless entries
+      (user-error "malebolge: no submission is tracked"))
+    (let* ((labels (mapcar (lambda (entry)
+                             (cons (format "%s [%s] %s"
+                                           (plist-get entry :request-id)
+                                           (or (plist-get entry :status) "awaiting")
+                                           (malebolge--summary
+                                            (plist-get entry :snapshot)))
+                                   entry))
+                           entries))
+           (choice (completing-read "Recover submission: " labels nil t))
+           (entry (cdr (assoc choice labels)))
+           (draft (malebolge--pop-to-draft)))
+      (with-current-buffer draft
+        (let ((empty (string-empty-p (buffer-string))))
+          (goto-char (point-max))
+          (unless empty (insert "\n\n"))
+          (insert (plist-get entry :snapshot))))
+      (malebolge--report "restored request %s to the draft; sending it again resends it"
+                         (plist-get entry :request-id)))))
+
 ;;; Choosing the conversation to attach to
 
 (defvar malebolge--detach-timeout 2.0
@@ -260,11 +850,12 @@ Every call through `malebolge--client' is bounded by it.")
 (defun malebolge--attach-arguments (target)
   "Extra arguments for the attach client when it should open TARGET.
 TARGET is nil for root, `new', a conversation id, or `(new . TOPIC)'
-for a new conversation in TOPIC."
-  (cond ((null target) '("--emacs"))
-        ((equal target "new") '("--new" "--emacs"))
-        ((consp target) (list "--topic" (cdr target) "--new" "--emacs"))
-        (t (list "--conversation" target "--emacs"))))
+for a new conversation in TOPIC.  The client is asked for the framed
+`--emacs-v1' output channel: one typed JSON record per line."
+  (cond ((null target) '("--emacs-v1"))
+        ((equal target "new") '("--new" "--emacs-v1"))
+        ((consp target) (list "--topic" (cdr target) "--new" "--emacs-v1"))
+        (t (list "--conversation" target "--emacs-v1"))))
 
 (defun malebolge--target-label (target)
   "How TARGET reads inside a message.
@@ -449,7 +1040,10 @@ somewhere else."
              (with-current-buffer buffer
                (insert (format "[status] cannot start %s: %s\n"
                                (car malebolge-attach-command)
-                               (error-message-string err)))))))))
+                               (error-message-string err))))))))
+      (let ((process (get-buffer-process buffer)))
+        (when process
+          (malebolge--begin process))))
     buffer))
 
 ;;;###autoload
@@ -503,7 +1097,12 @@ client's own `user-error', reported as it comes."
 
 ;;;###autoload
 (defun malebolge-submit ()
-  "Send the whole draft as one input frame, then clear it."
+  "Send the whole draft as one input frame, keeping it until an outcome.
+The frame carries a request id bound to the exact text, the normalized
+mode and the absent host context, so an identical resend of a lost
+submission reuses that id.  The draft is cleared only by a matching
+`queued', `placed' or `done' acknowledgement, and only while it still
+holds exactly what was sent."
   (interactive)
   (let ((draft (get-buffer malebolge-draft-buffer-name)))
     (unless draft
@@ -512,9 +1111,7 @@ client's own `user-error', reported as it comes."
       (let ((text (buffer-substring-no-properties (point-min) (point-max))))
         (when (string-blank-p text)
           (user-error "malebolge: the draft is empty"))
-        (malebolge--send-frame (list :type "input" :content text))
-        (erase-buffer)
-        (message "malebolge: sent %d characters" (length text))))))
+        (malebolge--send-snapshot text)))))
 
 ;;;###autoload
 (defun malebolge-abort ()
@@ -559,8 +1156,14 @@ lines, trailing spaces and leading `/` are preserved.
     (princ malebolge--key-summary)
     (princ "
 
-C-c C-c submits the exact draft text as one input frame and clears the
-draft.  C-c C-a aborts the current run, C-c C-m compacts the transcript
+C-c C-c submits the exact draft text as one input frame.  The draft is
+kept until the daemon acknowledges that submission, and cleared only
+while it still holds exactly what was sent; a changed draft keeps every
+character and says the earlier snapshot was admitted.  `M-x
+malebolge-recover' restores a retained submission's text to the draft
+without sending it, and `M-x malebolge-queue' shows the attached
+conversation's queue.  C-c C-a aborts the current run, C-c C-m compacts
+the transcript
 (prompting for optional instructions), C-c C-o re-sends SATAN's fresh boot
 context (percept, attention, motive) as an input, and C-c C-q quits,
 detaching this client.  None of them clear or alter the draft.  The transcript is
