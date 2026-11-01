@@ -13,6 +13,7 @@ import type {
   ConversationView,
   EntryRecord,
   Submission,
+  SubmissionId,
   SubmissionRecord,
   WatchHandle,
 } from "@earendil-works/pi-durable";
@@ -27,6 +28,7 @@ import {
 } from "./conversation-context.ts";
 import type { ConversationPage, Conversations } from "./conversations.ts";
 import { isRecord } from "./json.ts";
+import { messageOf } from "./message-of.ts";
 import { lineSplitter } from "./ndjson.ts";
 import {
   type AdmissionMessage,
@@ -47,6 +49,9 @@ import {
   type QueueMessage,
   type QueueRow,
   requestIdVerified,
+  SETTLEMENT_FRAME_BYTES,
+  SETTLEMENT_REASON_BYTES,
+  type SettlementMessage,
   SL013_V1,
   type Sl013Capability,
   type TopicSummary,
@@ -127,6 +132,12 @@ interface Connection {
   view?: WatchHandle<ConversationView> | undefined;
   /** The last queue projection written here, encoded: an unchanged one writes no frame. */
   sentQueue?: string | undefined;
+  /**
+   * The submissions this connection follows to a terminal settlement, by submission id
+   * (design sec-compatibility): at most `MAX_TRACKED_SETTLEMENTS`, dropped when the
+   * attachment ends, cleared when the socket closes.
+   */
+  tracked: Map<SubmissionId, TrackedSettlement>;
   /** Set when this connection takes no further line: a failed attach, a listing, or a departure. */
   ended: boolean;
   /** Every line's turn, one after the previous one. */
@@ -272,6 +283,11 @@ async function submitReported(
     state.shared.ledger.invalidated(conversation.id);
   }
   admission(state, profile, conversation, message.requestId, status);
+  // An input the record still holds is one this attachment follows to its settlement
+  // (design sec-compatibility): a grant, a request id and a queued or placed record.
+  if ((status === "queued" || status === "placed") && message.requestId !== undefined) {
+    trackSettlement(state, profile, conversation, message.requestId, submission);
+  }
 }
 
 /** The admission status of one durable record: the record, never the handle a submit returned. */
@@ -576,12 +592,397 @@ async function watchQueue(
   state.view = view;
   emitQueue(state, profile, conversation, queueProjectionOf(view.value), true);
   view.start((value) => {
-    emitQueue(state, profile, conversation, queueProjectionOf(value));
+    const projection = queueProjectionOf(value);
+    emitQueue(state, profile, conversation, projection);
+    // A row that left an `ok` projection triggers an authoritative read, never an outcome.
+    reconcileQueue(state, profile, conversation, projection);
     return Promise.resolve();
   });
 }
 
-/** The entry an event reports, for the three events that carry an appended one. */
+/**
+ * One subscription this connection follows: the request id it was admitted with, and the
+ * handle whose durable record is its one authority (design sec-compatibility). `raced`
+ * marks one already answered as `unknown` because its queue row left while the record
+ * still read queued, so a later projection does not repeat that answer.
+ */
+interface TrackedSettlement {
+  requestId: string;
+  submission: Submission;
+  raced?: boolean;
+}
+
+/**
+ * The most submissions one connection follows at once: a daemon-memory bound, so a client
+ * cannot make the daemon hold unbounded waits. Reaching it is reported, never silent.
+ */
+export const MAX_TRACKED_SETTLEMENTS = 64;
+
+/** The reason a settlement carries when no durable record names the request at all. */
+const NO_RECORD = "no durable record names this request";
+
+/**
+ * `text` as a settlement reason: its controls escaped first, then cut at a code-point
+ * boundary to `SETTLEMENT_REASON_BYTES` UTF-8 bytes, with `reasonTruncated` saying so.
+ */
+function settlementReasonOf(text: string): { reason: string; reasonTruncated: boolean } {
+  const escaped = escapedControls(text);
+  const characters = Array.from(escaped);
+  let bytes = 0;
+  let end = characters.length;
+  for (const [index, character] of characters.entries()) {
+    bytes += Buffer.byteLength(character, "utf8");
+    if (bytes > SETTLEMENT_REASON_BYTES) {
+      end = index;
+      break;
+    }
+  }
+  return { reason: characters.slice(0, end).join(""), reasonTruncated: end < characters.length };
+}
+
+/** The fields one settlement frame states, before its envelope. */
+interface SettlementFields {
+  requestId: string;
+  status: AdmissionStatus;
+  submission?: number | undefined;
+  entry?: number | undefined;
+  reason?: string | undefined;
+}
+
+/**
+ * `frame`'s reason shrunk until the encoded frame fits `SETTLEMENT_FRAME_BYTES` — dropped
+ * entirely, with `reasonTruncated` cleared, only when even one code point does not fit.
+ */
+function shrinkSettlementReason(frame: SettlementMessage): SettlementMessage {
+  while (
+    frame.reason !== undefined &&
+    Buffer.byteLength(JSON.stringify(frame), "utf8") > SETTLEMENT_FRAME_BYTES
+  ) {
+    const characters = Array.from(frame.reason);
+    if (characters.length <= 1) {
+      delete frame.reason;
+      delete frame.reasonTruncated;
+    } else {
+      frame.reason = characters.slice(0, Math.floor(characters.length / 2)).join("");
+      frame.reasonTruncated = true;
+    }
+  }
+  return frame;
+}
+
+/**
+ * One settlement frame carrying `fields` under this connection's current revision, its
+ * reason bounded and then shrunk to the frame's own bound (design sec-compatibility).
+ */
+function boundedSettlementFrame(
+  state: Connection,
+  profile: Profile,
+  conversation: Conversation,
+  fields: SettlementFields,
+): SettlementMessage {
+  const bounded = fields.reason === undefined ? undefined : settlementReasonOf(fields.reason);
+  const frame: SettlementMessage = {
+    type: "settlement",
+    profile,
+    conversation: conversation.id,
+    requestId: fields.requestId,
+    revision: state.revision,
+    status: fields.status,
+    ...(fields.submission === undefined ? {} : { submission: fields.submission }),
+    ...(fields.entry === undefined ? {} : { entry: fields.entry }),
+  };
+  if (bounded !== undefined) {
+    frame.reason = bounded.reason;
+    if (bounded.reasonTruncated) {
+      frame.reasonTruncated = true;
+    }
+  }
+  return shrinkSettlementReason(frame);
+}
+
+/**
+ * Emit one settlement frame (design sec-compatibility): a granted connection only, never
+ * after it ended or its socket went, and under this connection's one shared revision taken
+ * immediately before the write, with nothing awaited in between.
+ */
+function emitSettlement(
+  state: Connection,
+  profile: Profile,
+  conversation: Conversation,
+  fields: SettlementFields,
+): void {
+  if (state.capabilities === undefined || fields.requestId === "") {
+    return;
+  }
+  if (state.ended || state.socket.destroyed) {
+    return;
+  }
+  state.revision += 1;
+  write(state, boundedSettlementFrame(state, profile, conversation, fields));
+}
+
+/** The settlement status and identity one durable record states, `reason` the caller's. */
+const fieldsOf = (requestId: string, record: SubmissionRecord): SettlementFields => ({
+  requestId,
+  status: statusOf(record),
+  submission: record.id,
+  ...(record.entry === undefined ? {} : { entry: record.entry }),
+  ...(record.reason === undefined ? {} : { reason: record.reason }),
+});
+
+/**
+ * One settlement from the durable record `record`, or `undefined` when no record names the
+ * request: a missing record is `unknown`, never evidence that nothing was admitted (design
+ * sec-compatibility). `reason` replaces the record's own when a caller states one.
+ */
+function settleRecord(
+  state: Connection,
+  profile: Profile,
+  conversation: Conversation,
+  requestId: string,
+  record: SubmissionRecord | undefined,
+  reason?: string,
+): void {
+  if (record === undefined) {
+    emitSettlement(state, profile, conversation, {
+      requestId,
+      status: "unknown",
+      reason: reason ?? NO_RECORD,
+    });
+    return;
+  }
+  const fields = fieldsOf(requestId, record);
+  emitSettlement(state, profile, conversation, {
+    ...fields,
+    ...(reason === undefined ? {} : { reason }),
+  });
+}
+
+/** One settlement from the record `record` alone: `settleRecord` without a stated reason. */
+function settleNow(
+  state: Connection,
+  profile: Profile,
+  conversation: Conversation,
+  requestId: string,
+  record: SubmissionRecord | undefined,
+): void {
+  settleRecord(state, profile, conversation, requestId, record);
+}
+
+/** An `unknown` settlement stating `reason`: a failure is reported, never a claimed outcome. */
+function settleUnknown(
+  state: Connection,
+  profile: Profile,
+  conversation: Conversation,
+  requestId: string,
+  reason: string,
+): void {
+  emitSettlement(state, profile, conversation, { requestId, status: "unknown", reason });
+}
+
+/** One submission's durable record, or `undefined` when this read could not prove it. */
+async function recordOf(submission: Submission): Promise<SubmissionRecord | undefined> {
+  try {
+    return await submission.status(context);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Forget one tracked submission: its outcome is known, or the attachment no longer follows it. */
+function forget(state: Connection, id: SubmissionId): void {
+  state.tracked.delete(id);
+}
+
+/**
+ * Follow `submission` to a terminal settlement, outside the connection's line chain: the
+ * wait observes settlement only, so the emitted status and entry come from a status read
+ * of the record afterwards (design sec-compatibility). A wait or read that fails is
+ * `unknown` with a reason, never the outcome the failure might have implied.
+ */
+async function observeSettlement(
+  state: Connection,
+  profile: Profile,
+  conversation: Conversation,
+  requestId: string,
+  submission: Submission,
+): Promise<void> {
+  try {
+    await submission.wait(context);
+  } catch (error) {
+    forget(state, submission.id);
+    settleUnknown(
+      state,
+      profile,
+      conversation,
+      requestId,
+      `waiting for this submission failed: ${messageOf(error)}`,
+    );
+    return;
+  }
+  const record = await recordOf(submission);
+  forget(state, submission.id);
+  if (record === undefined) {
+    settleUnknown(
+      state,
+      profile,
+      conversation,
+      requestId,
+      "the submission settled and its record could not be read",
+    );
+    return;
+  }
+  settleNow(state, profile, conversation, requestId, record);
+}
+
+/**
+ * Track one admitted submission the daemon reported as queued or placed, and start
+ * following it. At the bound this connection states the record's actual status with a
+ * reason naming the limit rather than dropping the submission silently (design
+ * sec-compatibility).
+ */
+function trackSettlement(
+  state: Connection,
+  profile: Profile,
+  conversation: Conversation,
+  requestId: string,
+  submission: Submission,
+): void {
+  if (state.capabilities === undefined) {
+    return;
+  }
+  if (state.tracked.size >= MAX_TRACKED_SETTLEMENTS) {
+    void reportAtLimit(state, profile, conversation, requestId, submission);
+    return;
+  }
+  state.tracked.set(submission.id, { requestId, submission });
+  void observeSettlement(state, profile, conversation, requestId, submission);
+}
+
+/** The tracking limit reached: one status read, stated with a reason that names the bound. */
+async function reportAtLimit(
+  state: Connection,
+  profile: Profile,
+  conversation: Conversation,
+  requestId: string,
+  submission: Submission,
+): Promise<void> {
+  const record = await recordOf(submission);
+  const limit = `this attachment follows at most ${String(MAX_TRACKED_SETTLEMENTS)} submissions; this one is not followed to a settlement`;
+  settleRecord(state, profile, conversation, requestId, record, limit);
+}
+
+/**
+ * Reconcile the submissions this connection follows against an `ok` queue projection: a
+ * row that left the queue proves only that it is no longer queued, so the record is read
+ * authoritatively and never judged by absence (design sec-compatibility, sec-queue-view).
+ * An `unavailable` projection proves nothing and reconciles nothing.
+ */
+function reconcileQueue(
+  state: Connection,
+  profile: Profile,
+  conversation: Conversation,
+  projection: QueueProjection,
+): void {
+  if (projection.state !== "ok" || state.tracked.size === 0) {
+    return;
+  }
+  const queued = new Set(projection.rows.map((row) => row.submission));
+  for (const [id, tracked] of state.tracked) {
+    if (!queued.has(id) && tracked.raced !== true) {
+      tracked.raced = true;
+      void reconcileSettlement(state, profile, conversation, id, tracked);
+    }
+  }
+}
+
+/**
+ * One tracked submission whose queue row disappeared: read the record, and re-read it one
+ * macrotask later when it still reads queued, so a placement committing behind the
+ * projection is not mistaken for a withdrawal. If it still reads queued, the outcome is
+ * `unknown`: nothing here claims placed or done from a row's absence.
+ */
+async function reconcileSettlement(
+  state: Connection,
+  profile: Profile,
+  conversation: Conversation,
+  id: SubmissionId,
+  tracked: TrackedSettlement,
+): Promise<void> {
+  const first = await recordOf(tracked.submission);
+  if (first !== undefined && first.status !== "queued") {
+    forget(state, id);
+    settleNow(state, profile, conversation, tracked.requestId, first);
+    return;
+  }
+  if (first === undefined) {
+    settleUnknown(
+      state,
+      profile,
+      conversation,
+      tracked.requestId,
+      "the queue row disappeared and the record could not be read",
+    );
+    return;
+  }
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
+  const second = await recordOf(tracked.submission);
+  if (second !== undefined && second.status !== "queued") {
+    forget(state, id);
+    settleNow(state, profile, conversation, tracked.requestId, second);
+    return;
+  }
+  settleUnknown(
+    state,
+    profile,
+    conversation,
+    tracked.requestId,
+    "the queue row disappeared before the record settled",
+  );
+}
+
+/**
+ * A `submission` frame (design sec-compatibility): what the durable record in this bound
+ * conversation says about `requestId`, reconciled by id rather than by a queue row. One
+ * read, no retry; an unnegotiated connection is refused and sees no settlement.
+ */
+async function reconcileRequest(
+  state: Connection,
+  profile: Profile,
+  conversation: Conversation,
+  message: Extract<ClientMessage, { type: "submission" }>,
+): Promise<void> {
+  if (state.capabilities === undefined) {
+    write(state, {
+      type: "error",
+      message: `reconciliation needs the ${SL013_V1} grant`,
+    });
+    return;
+  }
+  let record: SubmissionRecord | undefined;
+  try {
+    record = await conversation.commit(
+      (tx) => tx.submissionByRequest(conversation.id, message.requestId),
+      context,
+    );
+  } catch (error) {
+    settleUnknown(
+      state,
+      profile,
+      conversation,
+      message.requestId,
+      `the record lookup failed: ${messageOf(error)}`,
+    );
+    return;
+  }
+  settleNow(state, profile, conversation, message.requestId, record);
+}
+
+/**
+ * The entry an event reports, for the three events that carry an appended one.
+ */
 function appendedEntry(event: AgentEvent): EntryRecord | undefined {
   if (event.type === "entry_appended" || event.type === "message_end") {
     return event.entry;
@@ -716,6 +1117,10 @@ async function act(
         type: "input",
         content: await state.orientation(conversation.id),
       });
+      return;
+    case "submission":
+      // A reconnect's reconciliation: the durable record, read once, then one settlement.
+      await reconcileRequest(state, profile, conversation, message);
       return;
   }
 }
@@ -988,6 +1393,7 @@ function startConnection(
     profile: options.profile,
     shared,
     revision: 0,
+    tracked: new Map(),
     ended: false,
     queue: Promise.resolve(),
   };
@@ -1000,6 +1406,8 @@ function startConnection(
     // The queue view outlives the socket unless it is stopped here: nothing else holds it.
     void state.view?.stop();
     state.view = undefined;
+    // Nothing is followed for a connection that can no longer report an outcome.
+    state.tracked.clear();
   });
   socket.on(
     "data",

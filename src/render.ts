@@ -13,6 +13,7 @@ import type {
   ErrorMessage,
   ModelsMessage,
   QueueMessage,
+  SettlementMessage,
   ThreadMark,
   TopicsMessage,
 } from "./protocol.ts";
@@ -32,6 +33,7 @@ export type Printable =
   | AttachedMessage
   | AdmissionMessage
   | QueueMessage
+  | SettlementMessage
   | ConversationsMessage
   | ModelsMessage
   | TopicsMessage
@@ -393,6 +395,8 @@ function notices(p: PresentationTable, interrupt: (out: string) => string): Noti
     // So is a queue frame: the framed client shows it as a record, and no presentation opens a
     // transcript line for it.
     queue: silent,
+    // A settlement is a control record too: it states an outcome, never terminal text.
+    settlement: silent,
     tool_execution_start: (event) => interrupt(p.tool(`${event.toolName} ${toolArgs(event.args)}`)),
     tool_execution_end: (event): string => {
       const result = messageOf(event.entry);

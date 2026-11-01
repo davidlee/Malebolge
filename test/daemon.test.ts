@@ -17,7 +17,9 @@ import {
   type EntryRecord,
   type JsonObject,
   MemoryStorage,
+  type SettledSubmissionRecord,
   type Submission,
+  type SubmissionId,
   type SubmissionRecord,
   type WatchEnd,
   type WatchHandle,
@@ -32,7 +34,7 @@ import {
   LIST_PAGE,
   topicInit,
 } from "../src/conversations.ts";
-import { type Daemon, serve } from "../src/daemon.ts";
+import { type Daemon, MAX_TRACKED_SETTLEMENTS, serve } from "../src/daemon.ts";
 import { isRecord, type JsonRecord } from "../src/json.ts";
 import { refOf } from "../src/models.ts";
 import { encodeLine } from "../src/ndjson.ts";
@@ -44,6 +46,10 @@ import {
   QUEUE_ROWS,
   type QueueMessage,
   type QueueRow,
+  SETTLEMENT_FRAME_BYTES,
+  SETTLEMENT_REASON_BYTES,
+  type SettlementMessage,
+  settlementFrameOf,
   type TopicSummary,
   type TopicsMessage,
 } from "../src/protocol.ts";
@@ -2853,6 +2859,102 @@ describe("daemon", () => {
       docs: { ...value.docs, "pi.inbox": inbox },
     });
 
+    /** A fabricated submission id: no store mints this one, and this record is a test's. */
+    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- no store mints this id
+    const submissionIdOf = (id: number): SubmissionId => id as SubmissionId;
+
+    /** A durable record of this test's root conversation, still queued. */
+    const queuedRecord = (id: SubmissionId): SubmissionRecord => ({
+      id,
+      conversationId: test.root.id,
+      type: "input",
+      status: "queued",
+    });
+
+    /** A durable record of this test's root conversation, terminal and unanswered. */
+    const unansweredSettled = (id: SubmissionId, reason: string): SettledSubmissionRecord => ({
+      id,
+      conversationId: test.root.id,
+      type: "input",
+      status: "unanswered",
+      reason,
+    });
+
+    /**
+     * A submission the daemon follows but the store does not hold: `status` answers each read
+     * from `statuses` (the last one repeating) and `wait` settles at once with `settled` or
+     * never. It exercises the daemon's own settlement and race handling, not the harness's.
+     */
+    const fabricated = (
+      id: SubmissionId,
+      statuses: readonly SubmissionRecord[],
+      settled: SettledSubmissionRecord | undefined,
+    ): Submission => {
+      let reads = 0;
+      return {
+        id,
+        status: (): Promise<SubmissionRecord> => {
+          const record = statuses[Math.min(reads, statuses.length - 1)];
+          reads += 1;
+          return record === undefined
+            ? Promise.reject(new Error("no status staged"))
+            : Promise.resolve(record);
+        },
+        wait: (): Promise<SettledSubmissionRecord> =>
+          settled === undefined
+            ? new Promise<SettledSubmissionRecord>(() => undefined)
+            : Promise.resolve(settled),
+        abort: (): Promise<"settled"> => Promise.resolve("settled"),
+      };
+    };
+
+    /** Whether `value` is a settlement frame on the wire, by its own discriminator. */
+    const isSettlementFrame = (value: unknown): value is JsonRecord & { type: "settlement" } =>
+      isRecord(value) && value["type"] === "settlement";
+
+    /** A settlement as the daemon wrote it, validated by the protocol's own strict parser. */
+    const settlementOf = (value: unknown): SettlementMessage => {
+      const frame = settlementFrameOf(value);
+      if (frame === undefined) {
+        throw new Error(`not a settlement frame: ${JSON.stringify(value)}`);
+      }
+      return frame;
+    };
+
+    /** Every settlement frame `client` received, in arrival order. */
+    const settlements = (client: LineClient<unknown>): SettlementMessage[] =>
+      client.received().filter(isSettlementFrame).map(settlementOf);
+
+    /** Waits until `client` holds a settlement `match` accepts, and answers with the last one. */
+    const settlementAwaiting = async (
+      client: LineClient<unknown>,
+      match: (frame: SettlementMessage) => boolean,
+    ): Promise<SettlementMessage> => {
+      await vi.waitFor(() => {
+        expect(settlements(client).filter(match)).not.toEqual([]);
+      });
+      const last = settlements(client).filter(match).at(-1);
+      if (last === undefined) {
+        throw new Error("no settlement frame matched");
+      }
+      return last;
+    };
+
+    /**
+     * A real conversation whose `submit` answers `submit`: every other member still reaches
+     * the conversation, so only the record the daemon reads is a test's.
+     */
+    const faking = (conversation: Conversation, submit: () => Promise<Submission>): Conversation =>
+      new Proxy(conversation, {
+        get(target, key): unknown {
+          if (key === "submit") {
+            return submit;
+          }
+          const member: unknown = Reflect.get(target, key);
+          return typeof member === "function" ? member.bind(target) : member;
+        },
+      });
+
     /**
      * A negotiated attach whose conversation is busy: the `alpha` run is held, so every input
      * submitted behind it stays in `pi.inbox` for the projection to show.
@@ -3171,6 +3273,276 @@ describe("daemon", () => {
       await vi.waitFor(() => {
         expect(stops).toBe(1);
       });
+    });
+
+    // --- settlement (design sec-compatibility): the durable record is the only outcome, and
+    // a queue row's disappearance only triggers a read of it.
+
+    it("reports a queued input withdrawn before placement, from its record", async () => {
+      await start();
+      const busy = await busyAttach();
+      const { client } = busy;
+      const input = { content: "withdraw me", mode: "followUp" } as const;
+      const requestId = requestIdFor(input);
+      try {
+        client.send({ type: "input", ...input, requestId });
+        // The row is queued first: the settlement that follows is not the row's inference.
+        const frame = await queueAwaiting(client, (candidate) =>
+          candidate.rows.some((row) => row.text === "withdraw me"),
+        );
+        const submission = frame.rows.find((row) => row.text === "withdraw me")?.submission;
+        expect(submission).toBeDefined();
+
+        client.send({ type: "abort" });
+        const settlement = await settlementAwaiting(
+          client,
+          (candidate) => candidate.requestId === requestId,
+        );
+        expect(settlement.status).toBe("unanswered-before-placement");
+        expect(settlement.submission).toBe(submission);
+        expect(settlement.entry).toBeUndefined();
+        // A bounded, escaped reason: the record's own, not a row's.
+        expect(settlement.reason).toBe("aborted");
+        expect(Buffer.byteLength(settlement.reason ?? "", "utf8")).toBeLessThanOrEqual(
+          SETTLEMENT_REASON_BYTES,
+        );
+        // The row left the queue too, and only the record above stated what became of it.
+        await queueAwaiting(
+          client,
+          (candidate) => !candidate.rows.some((row) => row.submission === submission),
+        );
+      } finally {
+        busy.release();
+      }
+    });
+
+    it("reports a placed input that ends unanswered with the entry its record holds", async () => {
+      test = await openTestHarness([]);
+      const entered = Promise.withResolvers<undefined>();
+      const release = Promise.withResolvers<undefined>();
+      const aborting = Promise.withResolvers<undefined>();
+      test.faux.setResponses([
+        heldTurn(() => {
+          entered.resolve(undefined);
+        }, release.promise),
+        ...Array.from({ length: 4 }, () => answer),
+      ]);
+      // A receipt that the abort reached the conversation: it holds until the run unwinds.
+      await serveSeam(
+        wrapping(
+          (conversation) =>
+            new Proxy(conversation, {
+              get(target, key): unknown {
+                if (key === "abort") {
+                  return (...args: Parameters<Conversation["abort"]>) => {
+                    aborting.resolve(undefined);
+                    return target.abort(...args);
+                  };
+                }
+                const member: unknown = Reflect.get(target, key);
+                return typeof member === "function" ? member.bind(target) : member;
+              },
+            }),
+        ),
+      );
+      const { client } = await negotiatedAttach();
+      const alpha = { content: "alpha", mode: "followUp" } as const;
+      const requestId = requestIdFor(alpha);
+      try {
+        client.send({ type: "input", ...alpha, requestId });
+        await entered.promise; // alpha is placed and its run is held
+        client.send({ type: "abort" });
+        await aborting.promise;
+        release.resolve(undefined); // the held turn unwinds as an aborted input
+
+        const settlement = await settlementAwaiting(
+          client,
+          (candidate) =>
+            candidate.requestId === requestId && candidate.status === "unanswered-after-placement",
+        );
+        // The entry the record kept is what tells this from a withdrawal before placement.
+        expect(settlement.entry).toBeDefined();
+        expect(settlement.submission).toBe((await submissionOf(requestId))?.id);
+        expect(settlement.reason).toBe("aborted");
+      } finally {
+        release.resolve(undefined);
+      }
+    });
+
+    it("follows a queued input to done once the conversation reaches it", async () => {
+      await start();
+      const busy = await busyAttach();
+      const { client } = busy;
+      const input = { content: "later", mode: "followUp" } as const;
+      const requestId = requestIdFor(input);
+      client.send({ type: "input", ...input, requestId });
+      await queueAwaiting(client, (candidate) =>
+        candidate.rows.some((row) => row.text === "later"),
+      );
+      busy.release();
+
+      const settlement = await settlementAwaiting(
+        client,
+        (candidate) => candidate.requestId === requestId && candidate.status === "done",
+      );
+      const record = await submissionOf(requestId);
+      expect(record?.status).toBe("done");
+      expect(settlement.submission).toBe(record?.id);
+      expect(settlement.entry).toBe(record?.entry);
+    });
+
+    it("reconciles a reconnected attachment by request id, and answers unknown otherwise", async () => {
+      await start();
+      const busy = await busyAttach();
+      const requestId = requestIdFor({ content: "alpha", mode: "followUp" });
+      try {
+        const record = await submissionOf(requestId);
+        // A second connection reconciles the same request from the durable record itself.
+        const second = await negotiatedAttach();
+        second.client.send({
+          type: "submission",
+          requestId,
+          ...(record === undefined ? {} : { submission: record.id }),
+        });
+        const settlement = await settlementAwaiting(
+          second.client,
+          (candidate) => candidate.requestId === requestId,
+        );
+        expect(settlement.status).toBe(record?.status);
+        expect(settlement.submission).toBe(record?.id);
+        expect(settlement.conversation).toBe(test.root.id);
+
+        // A request no record names is unknown, never evidence of non-admission.
+        second.client.send({ type: "submission", requestId: "no-such-request" });
+        const unknown = await settlementAwaiting(
+          second.client,
+          (candidate) => candidate.requestId === "no-such-request",
+        );
+        expect(unknown).toMatchObject({ status: "unknown", profile: "host" });
+        expect(unknown.submission).toBeUndefined();
+        expect(unknown.reason).toBe("no durable record names this request");
+      } finally {
+        busy.release();
+      }
+    });
+
+    it("refuses reconciliation and writes no settlement on an unnegotiated connection", async () => {
+      await start();
+      test.faux.setResponses([answer]);
+      const client = await attach();
+      client.send({ type: "input", content: "legacy", requestId: "legacy:1" });
+      await client.next(isType("run_end"));
+      client.send({ type: "submission", requestId: "legacy:1" });
+      const error = await client.next(isType("error"));
+      expect(error.message).toContain("grant");
+      expect(settlements(client)).toEqual([]);
+    });
+
+    it("bounds a long reason to the reason and frame bounds, and says it was cut", async () => {
+      test = await openTestHarness([]);
+      const long = `aborted: \u0007 ${"x".repeat(SETTLEMENT_REASON_BYTES * 4)}`;
+      await serveSeam(
+        wrapping((conversation) =>
+          faking(conversation, () => {
+            const id = submissionIdOf(1);
+            const settled = unansweredSettled(id, long);
+            return Promise.resolve(fabricated(id, [queuedRecord(id), settled], settled));
+          }),
+        ),
+      );
+      const { client } = await negotiatedAttach();
+      const input = { content: "long reason", mode: "followUp" } as const;
+      const requestId = requestIdFor(input);
+      client.send({ type: "input", ...input, requestId });
+
+      const settlement = await settlementAwaiting(
+        client,
+        (candidate) => candidate.requestId === requestId,
+      );
+      expect(settlement.status).toBe("unanswered-before-placement");
+      expect(settlement.reasonTruncated).toBe(true);
+      expect(Buffer.byteLength(settlement.reason ?? "", "utf8")).toBeLessThanOrEqual(
+        SETTLEMENT_REASON_BYTES,
+      );
+      // The escaped reason carries no control byte, and the whole frame stays bounded.
+      expect(settlement.reason ?? "").toContain("\\u0007");
+      expect(Buffer.byteLength(JSON.stringify(settlement), "utf8")).toBeLessThanOrEqual(
+        SETTLEMENT_FRAME_BYTES,
+      );
+    });
+
+    it("answers unknown when a queue row disappears while the record still reads queued", async () => {
+      test = await openTestHarness([]);
+      const entered = Promise.withResolvers<undefined>();
+      const release = Promise.withResolvers<undefined>();
+      test.faux.setResponses([
+        heldTurn(() => {
+          entered.resolve(undefined);
+        }, release.promise),
+        ...Array.from({ length: 4 }, () => answer),
+      ]);
+      // The staged record never leaves `queued`: this exercises the daemon's race handling,
+      // not the harness's, so the row's disappearance is all the evidence there is.
+      await serveSeam(
+        wrapping((conversation) =>
+          faking(conversation, () => {
+            const id = submissionIdOf(1);
+            return Promise.resolve(fabricated(id, [queuedRecord(id)], undefined));
+          }),
+        ),
+      );
+      try {
+        const { client } = await negotiatedAttach();
+        void test.root.submit({ type: "input", content: "alpha" }, context);
+        await entered.promise; // the root conversation is busy, so its inbox can change
+        const input = { content: "raced", mode: "followUp" } as const;
+        const requestId = requestIdFor(input);
+        client.send({ type: "input", ...input, requestId });
+        // The admission proves the submission is followed before the queue moves again.
+        await client.next((value) => value.type === "admission" && value.requestId === requestId);
+        // A row the fabricated submission never had: its absence is the race, not an outcome.
+        await queueInput("another input");
+
+        const settlement = await settlementAwaiting(
+          client,
+          (candidate) => candidate.requestId === requestId,
+        );
+        expect(settlement.status).toBe("unknown");
+        expect(settlement.reason).toContain("disappeared");
+      } finally {
+        release.resolve(undefined);
+      }
+    });
+
+    it("surfaces the tracking bound instead of dropping a submission silently", async () => {
+      test = await openTestHarness([]);
+      let submissions = 0;
+      await serveSeam(
+        wrapping((conversation) =>
+          faking(conversation, () => {
+            submissions += 1;
+            const id = submissionIdOf(submissions);
+            return Promise.resolve(fabricated(id, [queuedRecord(id)], undefined));
+          }),
+        ),
+      );
+      const { client } = await negotiatedAttach();
+      const requestIds = Array.from({ length: MAX_TRACKED_SETTLEMENTS + 1 }, (_unused, index) => {
+        const input = { content: `input ${String(index)}`, mode: "followUp" } as const;
+        const requestId = requestIdFor(input);
+        client.send({ type: "input", ...input, requestId });
+        return requestId;
+      });
+      const beyond = requestIds.at(-1);
+
+      const settlement = await settlementAwaiting(
+        client,
+        (candidate) => candidate.requestId === beyond,
+      );
+      // The record's actual status, and a reason that names the bound it hit.
+      expect(settlement.status).toBe("queued");
+      expect(settlement.submission).toBe(MAX_TRACKED_SETTLEMENTS + 1);
+      expect(settlement.reason).toContain(String(MAX_TRACKED_SETTLEMENTS));
     });
   });
 

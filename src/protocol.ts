@@ -11,6 +11,7 @@
 //                     | TopicsMessage, the reply to a `topics` listing or a `topic` write
 //                     | QueueMessage, one complete replacement of the attached queue
 //                     | AdmissionMessage, the admission report for an operator input
+//                     | SettlementMessage, an authoritative update on a followed submission
 //                     | ErrorMessage, for a line the daemon could not act on
 //
 // A first-line frame is valid only as a connection's first line, and each ends
@@ -43,7 +44,10 @@ export type ClientMessage =
     }
   | { type: "abort" }
   | { type: "compact"; instructions?: string }
-  | { type: "orient" };
+  | { type: "orient" }
+  // The client asks what the durable record actually says, so a reconnect reconciles by
+  // request id or submission id instead of trusting a queue row (design sec-compatibility).
+  | { type: "submission"; requestId: string; submission?: number };
 
 export interface ErrorMessage {
   type: "error";
@@ -123,6 +127,54 @@ export type AdmissionMessage = {
   status: AdmissionStatus;
   revision: number;
 };
+
+/**
+ * The most UTF-8 bytes one encoded settlement or admission frame may carry (design
+ * sec-compatibility): a frame past this bound is no frame at all, never a bigger one.
+ */
+export const SETTLEMENT_FRAME_BYTES = 8192;
+
+/** The most UTF-8 bytes one settlement's escaped `reason` may carry, before frame fitting. */
+export const SETTLEMENT_REASON_BYTES = 1024;
+
+/** The most UTF-8 bytes one `submission` reconciliation request id may carry. */
+export const RECONCILE_REQUEST_BYTES = 512;
+
+/**
+ * One authoritative observation of a submission the daemon follows (design
+ * sec-compatibility): the record's own status, never a queue row's disappearance.
+ *
+ * A settlement is an observation update, so it may carry a nonterminal state: `queued` and
+ * `placed` say what the record reads now, and a later frame may say more. `submission` and
+ * `entry` are present only when a durable record supplies them, and `reason` is bounded,
+ * escaped text with `reasonTruncated` saying whether it was cut.
+ */
+// A type alias, not an interface, for the same reason as `AdmissionMessage`: a frame is JSON,
+// and only an object literal type carries the implicit index signature `Record<string, unknown>`
+// needs.
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions
+export type SettlementMessage = {
+  type: "settlement";
+  profile: Profile;
+  conversation: number;
+  requestId: string;
+  revision: number;
+  status: AdmissionStatus;
+  submission?: number;
+  entry?: number;
+  reason?: string;
+  reasonTruncated?: boolean;
+};
+
+/** Whether `value` is one of the statuses an admission or settlement frame may report. */
+const isAdmissionStatus = (value: unknown): value is AdmissionStatus =>
+  value === "refused" ||
+  value === "queued" ||
+  value === "placed" ||
+  value === "done" ||
+  value === "unanswered-before-placement" ||
+  value === "unanswered-after-placement" ||
+  value === "unknown";
 
 /** The most rows one queue frame lists: a display bound, not a bound on the queue itself. */
 export const QUEUE_ROWS = 50;
@@ -262,6 +314,141 @@ export function queueFrameOf(value: unknown): QueueMessage | undefined {
     rows.push(parsed);
   }
   return { type: "queue", ...envelope, rows };
+}
+
+/** The fields every admission and settlement frame carries, once each is checked. */
+interface FrameEnvelope {
+  profile: Profile;
+  conversation: number;
+  requestId: string;
+  revision: number;
+}
+
+/**
+ * `value`'s frame envelope when it is `type`'s frame and its every common field is what a
+ * frame carries; `undefined` otherwise. The two frame types differ only in what they add.
+ */
+function frameEnvelopeOf(
+  value: JsonRecord,
+  type: "admission" | "settlement",
+): FrameEnvelope | undefined {
+  const { profile, conversation, requestId, revision } = value;
+  if (
+    value["type"] !== type ||
+    !isProfile(profile) ||
+    !isSafePositiveInteger(conversation) ||
+    !isSafePositiveInteger(revision) ||
+    typeof requestId !== "string" ||
+    requestId === ""
+  ) {
+    return undefined;
+  }
+  return { profile, conversation, requestId, revision };
+}
+
+/** A settlement's optional identity fields, checked: `undefined` when one is not what it carries. */
+interface SettlementOptionals {
+  submission: number | undefined;
+  entry: number | undefined;
+  reason: string | undefined;
+  reasonTruncated: boolean | undefined;
+}
+
+/** An optional id: absent, or a positive safe integer. */
+const isOptionalId = (value: unknown): boolean =>
+  value === undefined || isSafePositiveInteger(value);
+
+/** A bounded escaped reason and the flag that says it was cut: absent means neither. */
+function isSettlementReason(reason: unknown, reasonTruncated: unknown): boolean {
+  if (reason === undefined) {
+    // A cut of a reason that is not there states nothing: that pair is malformed.
+    return reasonTruncated === undefined;
+  }
+  return (
+    typeof reason === "string" &&
+    Buffer.byteLength(reason, "utf8") <= SETTLEMENT_REASON_BYTES &&
+    (reasonTruncated === undefined || typeof reasonTruncated === "boolean")
+  );
+}
+
+function settlementOptionalsOf(value: JsonRecord): SettlementOptionals | undefined {
+  const { submission, entry, reason, reasonTruncated } = value;
+  if (
+    !isOptionalId(submission) ||
+    !isOptionalId(entry) ||
+    !isSettlementReason(reason, reasonTruncated)
+  ) {
+    return undefined;
+  }
+  return {
+    submission: isSafePositiveInteger(submission) ? submission : undefined,
+    entry: isSafePositiveInteger(entry) ? entry : undefined,
+    reason: typeof reason === "string" ? reason : undefined,
+    reasonTruncated: typeof reasonTruncated === "boolean" ? reasonTruncated : undefined,
+  };
+}
+
+/** `frame` with its checked optional fields set, each only when the record supplied it. */
+function withSettlementOptionals(
+  frame: SettlementMessage,
+  optionals: SettlementOptionals,
+): SettlementMessage {
+  if (optionals.submission !== undefined) {
+    frame.submission = optionals.submission;
+  }
+  if (optionals.entry !== undefined) {
+    frame.entry = optionals.entry;
+  }
+  if (optionals.reason !== undefined) {
+    frame.reason = optionals.reason;
+  }
+  if (optionals.reasonTruncated !== undefined) {
+    frame.reasonTruncated = optionals.reasonTruncated;
+  }
+  return frame;
+}
+
+/**
+ * `value` as an admission frame, or `undefined` when it is not exactly one (design
+ * sec-compatibility). The attach client's parser: an admission arrives as bytes from another
+ * process, so every field is checked rather than asserted, and a frame past
+ * `SETTLEMENT_FRAME_BYTES` is no frame at all.
+ */
+export function admissionFrameOf(value: unknown): AdmissionMessage | undefined {
+  if (
+    !isRecord(value) ||
+    Buffer.byteLength(JSON.stringify(value), "utf8") > SETTLEMENT_FRAME_BYTES
+  ) {
+    return undefined;
+  }
+  const envelope = frameEnvelopeOf(value, "admission");
+  const status = value["status"];
+  if (envelope === undefined || !isAdmissionStatus(status)) {
+    return undefined;
+  }
+  return { type: "admission", ...envelope, status };
+}
+
+/**
+ * `value` as a settlement frame, or `undefined` when it is not exactly one (design
+ * sec-compatibility). Strict for the same reason as `admissionFrameOf`: a malformed or
+ * oversized observation must stop the attachment rather than be shown as an outcome.
+ */
+export function settlementFrameOf(value: unknown): SettlementMessage | undefined {
+  if (
+    !isRecord(value) ||
+    Buffer.byteLength(JSON.stringify(value), "utf8") > SETTLEMENT_FRAME_BYTES
+  ) {
+    return undefined;
+  }
+  const envelope = frameEnvelopeOf(value, "settlement");
+  const status = value["status"];
+  const optionals = settlementOptionalsOf(value);
+  if (envelope === undefined || optionals === undefined || !isAdmissionStatus(status)) {
+    return undefined;
+  }
+  // Built key by key, so a field the daemon left out stays absent.
+  return withSettlementOptionals({ type: "settlement", ...envelope, status }, optionals);
 }
 
 /** What a `list` frame asks for: everything, one topic's ids, the topics themselves, or the catalogue's refs. */
@@ -703,6 +890,30 @@ function inputMessage(message: JsonRecord): ClientMessage {
   return input;
 }
 
+/**
+ * The `submission` frame: the request id whose durable record this client asks about, and
+ * optionally the submission id it holds. Bounded before any read, so a reconnect can
+ * reconcile once without letting a caller multiply the daemon's work.
+ */
+function submissionMessage(message: JsonRecord): ClientMessage {
+  const requestId = message["requestId"];
+  if (typeof requestId !== "string" || requestId === "") {
+    throw new Error("submission needs a non-empty requestId string");
+  }
+  if (Buffer.byteLength(requestId, "utf8") > RECONCILE_REQUEST_BYTES) {
+    throw new Error(
+      `submission requestId must be at most ${String(RECONCILE_REQUEST_BYTES)} UTF-8 bytes`,
+    );
+  }
+  const submission = message["submission"];
+  if (submission !== undefined && !isSafePositiveInteger(submission)) {
+    throw new Error("submission must be a positive integer");
+  }
+  return submission === undefined
+    ? { type: "submission", requestId }
+    : { type: "submission", requestId, submission };
+}
+
 /** A message a bound connection acts on, from a line already parsed as an object. */
 function clientMessage(message: JsonRecord): ClientMessage {
   const type = message["type"];
@@ -719,6 +930,8 @@ function clientMessage(message: JsonRecord): ClientMessage {
       );
     case "orient":
       return { type: "orient" };
+    case "submission":
+      return submissionMessage(message);
     default:
       throw new Error(`unknown message type ${JSON.stringify(type)}`);
   }

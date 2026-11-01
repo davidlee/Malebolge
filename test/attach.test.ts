@@ -833,3 +833,143 @@ describe("attach --emacs-v1 queue records", () => {
     },
   );
 });
+
+// ---------------------------------------------------------------------------
+// SL-013 PHASE-05 (VT-2): admission and settlement records on the same framed
+// channel. One record per frame, validated by the protocol's own parsers; the
+// three control types share one revision sequence per attachment, so a stale
+// frame of any of them is ignored. A malformed or oversized settlement stops the
+// attachment instead of forwarding an outcome nobody bounded; the legacy
+// presentations write nothing for one.
+// ---------------------------------------------------------------------------
+
+/** A well-formed admission frame as the daemon writes one. */
+const admissionFrame = (revision: number, requestId = "r-1"): JsonRecord => ({
+  type: "admission",
+  profile: "host",
+  conversation: 1,
+  requestId,
+  status: "queued",
+  revision,
+});
+
+/** A well-formed settlement frame as the daemon writes one. */
+const settlementFrame = (revision: number, requestId = "r-1"): JsonRecord => ({
+  type: "settlement",
+  profile: "host",
+  conversation: 1,
+  requestId,
+  revision,
+  status: "unanswered-before-placement",
+  submission: 9,
+  reason: "aborted",
+  reasonTruncated: false,
+});
+
+/** `stdout`'s records of one control type only. */
+const recordsOf = (stdout: string, type: string): JsonRecord[] =>
+  records(stdout).filter((record) => record["type"] === type);
+
+describe("attach --emacs-v1 admission and settlement records", () => {
+  /** A framed client of a fresh fake daemon, once that daemon holds its attach frame. */
+  const framedAttach = async (): Promise<{ fake: FakeDaemon; s: Framed }> => {
+    const path = await socketPath();
+    const fake = await fakeDaemon(path);
+    const s = framedClient(path);
+    await fake.lines.next((line) => line.includes('"attach"'));
+    return { fake, s };
+  };
+
+  it("writes one admission and one settlement record, each exactly once", async () => {
+    const { fake, s } = await framedAttach();
+    fake.send(GRANTED);
+    fake.send(admissionFrame(1));
+    fake.send(settlementFrame(2));
+    await vi.waitFor(() => {
+      expect(recordsOf(s.printed(), "admission")).toEqual([admissionFrame(1)]);
+      expect(recordsOf(s.printed(), "settlement")).toEqual([settlementFrame(2)]);
+    });
+    // Each control record is one line and carries no raw text: nothing went to notices.
+    expect(s.notices()).not.toContain("settlement");
+    s.input.end();
+    await s.done;
+  });
+
+  it("parses a settlement split around a socket write boundary whole", async () => {
+    const path = await socketPath();
+    const line = encodeLine(settlementFrame(2, "split-request"));
+    const cut = line.length >> 1;
+    const fake = await fakeDaemon(path, (socket) => {
+      socket.write(encodeLine(GRANTED));
+      socket.write(line.slice(0, cut));
+      setTimeout(() => socket.write(line.slice(cut)), 20);
+    });
+    const s = framedClient(path);
+    await vi.waitFor(() => {
+      expect(recordsOf(s.printed(), "settlement")).toEqual([settlementFrame(2, "split-request")]);
+    });
+    s.input.end();
+    await s.done;
+    fake.destroy();
+  });
+
+  it("ignores a settlement whose revision this attachment already passed", async () => {
+    const { fake, s } = await framedAttach();
+    fake.send(GRANTED);
+    // One connection-wide sequence: the queue frame raised it, so the older settlement is stale.
+    fake.send(queueFrame(5));
+    fake.send(settlementFrame(4));
+    fake.send(ANSWER_END);
+    await vi.waitFor(() => {
+      expect(s.printed()).toContain("tail");
+    });
+    expect(recordsOf(s.printed(), "queue")).toEqual([queueFrame(5)]);
+    expect(recordsOf(s.printed(), "settlement")).toEqual([]);
+    s.input.end();
+    await s.done;
+  });
+
+  it.each<[string, JsonRecord]>([
+    ["an unknown status", { ...settlementFrame(2), status: "delivered" }],
+    ["a submission that is not a positive id", { ...settlementFrame(2), submission: 0 }],
+    [
+      "a truncation flag with no reason",
+      { ...settlementFrame(2), reason: undefined, reasonTruncated: true },
+    ],
+    ["an oversized reason", { ...settlementFrame(2), reason: "x".repeat(2048) }],
+    ["a missing request id", { ...settlementFrame(2), requestId: "" }],
+  ])(
+    "stops the attachment for a settlement with %s, with a notice and no record",
+    async (_name, frame) => {
+      const { fake, s } = await framedAttach();
+      fake.send(GRANTED);
+      fake.send(frame);
+      expect(await rejection(s.done)).toMatchObject({ code: "NOT_ATTACHED" });
+      // The frame is never forwarded: the attachment stops instead.
+      expect(recordsOf(s.printed(), "settlement")).toEqual([]);
+      expect(s.notices()).toContain("settlement");
+    },
+  );
+
+  it.each<[Presentation]>([["terminal"], ["emacs"]])(
+    "writes nothing for a settlement in the %s presentation",
+    async (presentation) => {
+      const path = await socketPath();
+      const fake = await fakeDaemon(path);
+      const s = session(path, { presentation });
+      await fake.lines.next((line) => line.includes('"attach"'));
+      fake.send({ type: "attached", conversation: 1 });
+      fake.send(admissionFrame(1));
+      fake.send(settlementFrame(2));
+      // The answer after it is the barrier: a control frame neither stops nor prints.
+      fake.send(ANSWER_END);
+      await vi.waitFor(() => {
+        expect(s.printed()).toContain("tail");
+      });
+      expect(s.printed()).not.toContain("settlement");
+      expect(s.printed()).not.toContain("aborted");
+      s.input.end();
+      await s.done;
+    },
+  );
+});
