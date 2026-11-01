@@ -49,6 +49,17 @@ export function unknownText(ends: Ends): string {
   return oneLine(`${OUTAGE_SUMMARY}: outcome unknown, not resent; ${endsText(ends)}`);
 }
 
+/**
+ * The note pi gets when a bridge turn settled with no answer accepted (ISS-010).
+ * Pi-facing, not SATAN-facing: it names the miss and says where the answer goes.
+ */
+export function unansweredText(): string {
+  return oneLine(
+    `${OUTAGE_SUMMARY}: the last turn was started by SATAN's bridge turn and no post was accepted during it; ` +
+      "if the answer went to the screen, SATAN does not have it",
+  );
+}
+
 /** The notices that only state what happened: no reason, no phase, nothing to look up. */
 type QuietNotice = Extract<
   Notice,

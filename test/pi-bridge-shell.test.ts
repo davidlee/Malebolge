@@ -18,7 +18,12 @@ import type { Message } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { EXIT, runCommand } from "../pi-bridge/command.ts";
 import { PI_BRIDGE_ENVIRONMENT, PI_POSTURE_TEXT } from "../pi-bridge/posture.ts";
-import { BRIDGE_CUSTOM_TYPE, bridgeEnv, bridgeExtension } from "../pi-bridge/shell.ts";
+import {
+  BRIDGE_CUSTOM_TYPE,
+  BRIDGE_HINT_TYPE,
+  bridgeEnv,
+  bridgeExtension,
+} from "../pi-bridge/shell.ts";
 import type { BridgeEntry, Pairing } from "../pi-bridge/state.ts";
 import { BRIDGE_POST_WAIT_MS } from "../pi-bridge/wire.ts";
 import { BRIDGE_ENTRY_KIND } from "../src/bridge/inbound.ts";
@@ -41,6 +46,7 @@ import {
   type Notified,
   resultOutcome,
   resultText,
+  type SentMessage,
 } from "./pi-bridge-fake-pi.ts";
 import { only, recordedTurn, userText, WAIT } from "./wake-fixture.ts";
 
@@ -50,6 +56,10 @@ const SESSION = "pi-session-7";
 const CONVERSATION = "7";
 const TOKEN = "tok-7-secret";
 const PROJECT = "proj";
+
+/** The header a bridge delivery reaches pi with (ISS-010): the kind, rendered. */
+const TURN_HEAD = "[bridge turn from SATAN — an answer goes back with bridge_post]\n\n";
+const NOTE_HEAD = "[bridge note from SATAN — no answer expected]\n\n";
 
 /** The shell's retry backoff (contract): `min(1000 * 2 ** (attempt - 1), 30_000)`. */
 const retryDelayMs = (attempt: number): number => Math.min(1_000 * 2 ** (attempt - 1), 30_000);
@@ -668,6 +678,10 @@ describe("powerbar segment", () => {
 // --- EX-6: the posture in the system prompt ----------------------------------
 
 describe("posture (EX-6)", () => {
+  it("ISS-010: the environment says where an answer to a bridge turn goes", () => {
+    expect(PI_BRIDGE_ENVIRONMENT).toContain("duplication is cheap, misdelivery is not");
+  });
+
   it("EX-6: a paired session's system prompt carries its posture's text and not the other's", async () => {
     const daemon = await fakeDaemon();
     const fake = await piWith(daemon.path);
@@ -740,9 +754,9 @@ describe("delivery on the fake daemon", () => {
     await waitUntil(() => fake.messages.length === 1, "the injected note");
     const sent = only(fake.messages);
     expect(sent.message.customType).toBe(BRIDGE_CUSTOM_TYPE);
-    expect(sent.message.content).toBe("a note");
+    expect(sent.message.content).toBe(`${NOTE_HEAD}a note`);
     expect(sent.message.display).toBe(true);
-    expect(sent.message.details).toEqual({ pairing: CONVERSATION, seq: 1 });
+    expect(sent.message.details).toEqual({ pairing: CONVERSATION, seq: 1, kind: "note" });
     expect(sent.options.triggerTurn).toBe(false);
     expect(await conn.nextLine()).toEqual({ type: "ack", seq: 1 });
   });
@@ -771,7 +785,7 @@ describe("delivery on the fake daemon", () => {
     await waitUntil(() => fake.messages.length === 1, "the injected turn");
     const sent = only(fake.messages);
     expect(sent.options.triggerTurn).toBe(true);
-    expect(sent.message.details).toEqual({ pairing: CONVERSATION, seq: 2 });
+    expect(sent.message.details).toEqual({ pairing: CONVERSATION, seq: 2, kind: "turn" });
     // The message is held for a turn that has not run: no entry, so no ack.
     expect(conn.lines()).toHaveLength(1);
 
@@ -798,9 +812,125 @@ describe("delivery on the fake daemon", () => {
     await fake.fire("agent_settled", { type: "agent_settled", aborted: false });
     await waitUntil(() => fake.messages.length === 1, "the flushed note");
     const sent = only(fake.messages);
-    expect(sent.message.content).toBe("buffered");
+    expect(sent.message.content).toBe(`${NOTE_HEAD}buffered`);
     expect(sent.options.triggerTurn).toBe(false);
     expect(await conn.nextLine()).toEqual({ type: "ack", seq: 3 });
+  });
+});
+
+// --- ISS-010: the kind reaches pi, and an unanswered turn is named -----------
+
+/** A paired fake with one delivered `kind` injected and its turn run. */
+async function injected(kind: "turn" | "note"): Promise<{ fake: FakePi; conn: FakeConn }> {
+  const daemon = await fakeDaemon();
+  const fake = await piWith(daemon.path);
+  const conn = await pairWith(fake, daemon);
+  fake.setIdle(true);
+  conn.reply({ type: "deliver", seq: 1, kind, text: "the question" });
+  await waitUntil(() => fake.messages.length === 1, `the injected ${kind}`);
+  await fake.runTurn();
+  // The delivery is acked before anything else: a post would be the next frame.
+  expect(await conn.nextLine()).toEqual({ type: "ack", seq: 1 });
+  return { fake, conn };
+}
+
+/** The hint the shell left, when it left one. */
+const hintOf = (fake: FakePi): SentMessage | undefined =>
+  fake.messages.find((sent) => sent.message.customType === BRIDGE_HINT_TYPE);
+
+/** The post frames the connection carried, in order. */
+const postsOf = (conn: FakeConn): readonly unknown[] =>
+  conn.lines().filter((line) => isRecord(line) && line["type"] === "post");
+
+/** Settle the run, as pi does after its turn. */
+const settle = async (fake: FakePi, aborted = false): Promise<void> => {
+  await fake.fire("agent_settled", { type: "agent_settled", aborted });
+};
+
+describe("ISS-010: a bridge turn that settles unanswered is named to pi", () => {
+  it("ISS-010: a turn with no post is named, as a note that starts no turn", async () => {
+    const { fake, conn } = await injected("turn");
+    await settle(fake);
+
+    const hint = hintOf(fake);
+    expect(hint?.options.triggerTurn).toBe(false);
+    expect(hint?.message.display).toBe(true);
+    expect(hint?.message.content).toContain("no post was accepted");
+    // It never reaches SATAN, so the notice cannot pass for the answer it names.
+    expect(postsOf(conn)).toHaveLength(0);
+  });
+
+  it("ISS-010: an accepted post answers the turn: no hint", async () => {
+    const { fake, conn } = await injected("turn");
+    const call = fake.callTool("bridge_post", "p1", { text: "the answer" });
+    expect(await conn.nextLine()).toEqual({
+      type: "post",
+      id: "p1",
+      kind: "turn",
+      text: "the answer",
+    });
+    conn.reply({ type: "accepted", id: "p1" });
+    expect(resultOutcome(await call)).toBe("sent");
+    await settle(fake);
+
+    expect(hintOf(fake)).toBeUndefined();
+  });
+
+  it("ISS-010: a refused post does not answer the turn: the hint still comes", async () => {
+    const { fake, conn } = await injected("turn");
+    const call = fake.callTool("bridge_post", "p2", { text: "the answer" });
+    expect(await conn.nextLine()).toEqual({
+      type: "post",
+      id: "p2",
+      kind: "turn",
+      text: "the answer",
+    });
+    conn.reply({ type: "refused", id: "p2", reason: "budget exhausted" });
+    expect(resultOutcome(await call)).toBe("refused");
+    await settle(fake);
+
+    expect(hintOf(fake)).toBeDefined();
+  });
+
+  it("ISS-010: a post from bash sends nothing to the hint: the shell sees the command", async () => {
+    const { fake } = await injected("turn");
+    await fake.bash(": malebolge-bridge send");
+    await settle(fake);
+
+    expect(hintOf(fake)).toBeUndefined();
+  });
+
+  it("ISS-010: an operator ! command that posts counts too", async () => {
+    const { fake } = await injected("turn");
+    await fake.userBash(": malebolge-bridge tee");
+    await settle(fake);
+
+    expect(hintOf(fake)).toBeUndefined();
+  });
+
+  it("ISS-010: an aborted turn is not named (DEC-090 flushes it as a note)", async () => {
+    const { fake } = await injected("turn");
+    await settle(fake, true);
+
+    expect(hintOf(fake)).toBeUndefined();
+  });
+
+  it("ISS-010: a bridge note is owed nothing", async () => {
+    const { fake } = await injected("note");
+    await settle(fake);
+
+    expect(hintOf(fake)).toBeUndefined();
+  });
+
+  it("ISS-010: a run no bridge turn started is never named", async () => {
+    const daemon = await fakeDaemon();
+    const fake = await piWith(daemon.path);
+    await pairWith(fake, daemon);
+
+    await fake.fire("agent_start", { type: "agent_start" });
+    await settle(fake);
+
+    expect(hintOf(fake)).toBeUndefined();
   });
 });
 
@@ -887,10 +1017,14 @@ describe("end to end over the real listener (VT-5)", () => {
       expect(fake.messages).toHaveLength(2);
     }, WAIT);
     expect(fake.messages[0]?.options.triggerTurn).toBe(false);
-    expect(fake.messages[0]?.message.content).toBe("satan's note");
-    expect(fake.messages[0]?.message.details).toEqual({ pairing: conversation, seq: noteSeq });
+    expect(fake.messages[0]?.message.content).toBe(`${NOTE_HEAD}satan's note`);
+    expect(fake.messages[0]?.message.details).toEqual({
+      pairing: conversation,
+      seq: noteSeq,
+      kind: "note",
+    });
     expect(fake.messages[1]?.options.triggerTurn).toBe(true);
-    expect(fake.messages[1]?.message.content).toBe("satan's turn");
+    expect(fake.messages[1]?.message.content).toBe(`${TURN_HEAD}satan's turn`);
 
     // The note is acked at once; the turn's ack waits for the turn it starts.
     await vi.waitFor(async () => {

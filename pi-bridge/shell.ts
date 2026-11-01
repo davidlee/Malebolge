@@ -22,9 +22,18 @@ import {
   noticeText,
   OUTAGE_SUMMARY,
   outageText,
+  unansweredText,
   unknownText,
 } from "./notices.ts";
 import { withPosture } from "./posture.ts";
+import {
+  answered,
+  NOTHING_OWED,
+  owing,
+  postsFromBash,
+  type ReplyWatch,
+  unanswered,
+} from "./reply.ts";
 import {
   type BridgeEntry,
   type BridgeEvent,
@@ -44,8 +53,22 @@ import { BRIDGE_POST_WAIT_MS, bridgeSocketPath, type DaemonFrame, type Posture }
 
 /** customType of the bridge's session entries (appendEntry) and injected messages. */
 export const BRIDGE_CUSTOM_TYPE = "malebolge-bridge";
+/** customType of the notes the extension leaves for pi about its own conduct (ISS-010). */
+export const BRIDGE_HINT_TYPE = "malebolge-bridge-hint";
 /** setStatus key, and the powerbar segment's id. */
 export const BRIDGE_STATUS_KEY = "malebolge-bridge";
+
+/**
+ * The header a delivery reaches pi with (ISS-010). The payload carries the kind
+ * for the protocol's sake; pi reads content, so the kind is rendered too. A
+ * turn asks a question, a note does not (DEC-069), and that is the whole of it.
+ */
+const TURN_HEADER = "[bridge turn from SATAN — an answer goes back with bridge_post]";
+const NOTE_HEADER = "[bridge note from SATAN — no answer expected]";
+
+/** What pi reads for `delivery`: the kind's header, a blank line, SATAN's text. */
+const contentOf = (delivery: Delivery): string =>
+  `${delivery.kind === "turn" ? TURN_HEADER : NOTE_HEADER}\n\n${delivery.text}`;
 
 /** The conversation variable the spawn hook sets (ASM-008). */
 const CONVERSATION_VAR = "MALEBOLGE_BRIDGE_CONVERSATION";
@@ -95,6 +118,8 @@ interface Shell {
   posts: Map<string, (result: PostResult) => void>;
   /** What the spawn hook sets while paired (sec-7 Bash env). */
   vars: BridgeVars | null;
+  /** The answer the current run owes (ISS-010); reset at every settle. */
+  reply: ReplyWatch;
   /** Events raised but not yet stepped. */
   queue: BridgeEvent[];
   /** Whether a drain is running: events raised while performing are queued. */
@@ -154,6 +179,7 @@ function createShell(options: ShellOptions, pi: ExtensionAPI): Shell {
     retry: undefined,
     posts: new Map(),
     vars: null,
+    reply: NOTHING_OWED,
     queue: [],
     draining: false,
   };
@@ -324,6 +350,9 @@ function completeEffect(shell: Shell, effect: EffectOf<"complete">): void {
     return;
   }
   shell.posts.delete(effect.id);
+  if (effect.outcome.kind === "sent") {
+    shell.reply = answered(shell.reply);
+  }
   const text = postText(effect.outcome, endsOf(shell));
   resolve({ content: [{ type: "text", text }], details: { outcome: effect.outcome.kind } });
 }
@@ -331,16 +360,42 @@ function completeEffect(shell: Shell, effect: EffectOf<"complete">): void {
 /** sec-7 `inject`: send the message to pi, then report what the branch now holds. */
 function injectEffect(shell: Shell, effect: EffectOf<"inject">): void {
   const { pairing, delivery, triggerTurn } = effect;
+  shell.reply = owing(delivery.kind);
   shell.pi.sendMessage(
     {
       customType: BRIDGE_CUSTOM_TYPE,
-      content: delivery.text,
+      content: contentOf(delivery),
       display: true,
-      details: { pairing, seq: delivery.seq },
+      details: { pairing, seq: delivery.seq, kind: delivery.kind },
     },
     { triggerTurn },
   );
   reportPersisted(shell);
+}
+
+/**
+ * ISS-010: the run that just settled was started by a bridge turn and no answer
+ * was accepted, so name it to pi. A note, not a turn: it starts nothing, and it
+ * never reaches SATAN's conversation, so it cannot pass for the answer it names.
+ * Called before the settle is dispatched, so the flush cannot overwrite the watch.
+ */
+function hintUnanswered(shell: Shell, aborted: boolean): void {
+  const watch = shell.reply;
+  shell.reply = NOTHING_OWED;
+  if (!unanswered(watch, aborted)) {
+    return;
+  }
+  shell.pi.sendMessage(
+    { customType: BRIDGE_HINT_TYPE, content: unansweredText(), display: true },
+    { triggerTurn: false },
+  );
+}
+
+/** ISS-010: a bash command that posts is an answer the shell cannot watch resolve. */
+function noteBashPost(shell: Shell, command: string): void {
+  if (postsFromBash(command)) {
+    shell.reply = answered(shell.reply);
+  }
 }
 
 /** sec-7 `append`: record a pairing or the unpaired marker in pi's session. */
@@ -424,6 +479,7 @@ function registerEvents(shell: Shell): void {
   });
   pi.on("agent_settled", (event, ctx): void => {
     shell.ctx = ctx;
+    hintUnanswered(shell, event.aborted);
     dispatch(shell, { type: "agent_settled", aborted: event.aborted });
     reportPersisted(shell);
   });
@@ -464,11 +520,14 @@ function registerTools(shell: Shell): void {
 /** sec-7 Bash env: pi's bash tool, with the bridge's variables added per spawn. */
 function registerBashTool(shell: Shell): void {
   const bash = createBashTool(process.cwd(), {
-    spawnHook: (context): { command: string; cwd: string; env: NodeJS.ProcessEnv } => ({
-      command: context.command,
-      cwd: context.cwd,
-      env: bridgeEnv(context.env, shell.vars, shell.options.extensionDir),
-    }),
+    spawnHook: (context): { command: string; cwd: string; env: NodeJS.ProcessEnv } => {
+      noteBashPost(shell, context.command);
+      return {
+        command: context.command,
+        cwd: context.cwd,
+        env: bridgeEnv(context.env, shell.vars, shell.options.extensionDir),
+      };
+    },
   });
   shell.pi.registerTool({
     ...bash,
@@ -484,11 +543,13 @@ function registerBashTool(shell: Shell): void {
 function registerUserBash(shell: Shell): void {
   const local = createLocalBashOperations();
   const operations: BashOperations = {
-    exec: (command, cwd, options) =>
-      local.exec(command, cwd, {
+    exec: (command, cwd, options) => {
+      noteBashPost(shell, command);
+      return local.exec(command, cwd, {
         ...options,
         env: bridgeEnv(options.env ?? process.env, shell.vars, shell.options.extensionDir),
-      }),
+      });
+    },
   };
   shell.pi.on("user_bash", () => ({ operations }));
 }

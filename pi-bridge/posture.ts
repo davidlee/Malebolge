@@ -22,6 +22,10 @@ export const PI_BRIDGE_ENVIRONMENT =
   "A path and line are a shared reference only when you also name the commit your tree is at; a bare commit id it cannot resolve is not. " +
   "When a claim depends on its tree being current, check on your side and say what you checked. " +
   "Only bridge_post and the malebolge-bridge command reach it; its messages arrive here as bridge messages. " +
+  "A question that arrives as a bridge message is answered with bridge_post, and only that reaches the asker: " +
+  "your screen is local, so a screen-only answer is not an answer. " +
+  "Copy the operator with at most a one-line pointer. " +
+  "When unsure whether a turn came from the bridge, post it anyway: duplication is cheap, misdelivery is not. " +
   "bridge_post starts a SATAN turn. " +
   "In bash, `malebolge-bridge send` posts its stdin and `cmd | malebolge-bridge tee` also passes it through; " +
   "each posts a note SATAN reads on its next turn, unless `--turn` starts one now. " +
