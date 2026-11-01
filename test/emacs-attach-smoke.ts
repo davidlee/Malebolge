@@ -713,8 +713,13 @@ async function checkDraftDuringStream(dir: string): Promise<void> {
       0,
       `batch emacs exit (stderr: ${emacs.stderr()}; transcript: ${JSON.stringify(transcript)})`,
     );
-    const inputs = framesOf(received.items, "input");
-    equal(inputs, [{ type: "input", content: DRAFT }], "socket input frames");
+    // A granted connection's operator input carries the negotiated id — the daemon
+    // refuses an id-less input on one — so the frame is the content plus a request id
+    // in the wire grammar, not the legacy content-only frame.
+    equal(inputFrameOf(received)["content"], DRAFT, "the draft the socket saw");
+    const requestId = requestIdOf(received);
+    expect(REQUEST_ID.test(requestId), `the input carries the negotiated id: ${requestId}`);
+    equal(framesOf(received.items, "input").length, 1, "input frames reaching the socket");
     equal(framesOf(received.items, "quit"), [], "quit frames reaching the socket");
     expect(
       countOf(transcript, `You:\n${DRAFT}\n`) === 1,
