@@ -867,7 +867,7 @@ records `:extra', the `completion-extra-properties' in force."
   `(let ((malebolge-test--offered nil)
          (malebolge-test--messages nil)
          (malebolge-test--prompts nil)
-         (answer ,answer))
+         (malebolge-test--prompt-answers ,answer))
      (cl-letf (((symbol-function 'completing-read)
                 (lambda (prompt collection &optional _predicate require-match
                                 _initial _hist default &rest _)
@@ -876,13 +876,15 @@ records `:extra', the `completion-extra-properties' in force."
                               :extra completion-extra-properties)
                         malebolge-test--prompts)
                   (setq malebolge-test--offered collection)
-                  (malebolge-test--answer-prompt prompt collection answer)))
+                  (malebolge-test--answer-prompt
+                   prompt collection malebolge-test--prompt-answers)))
                ((symbol-function 'read-string)
                 (lambda (prompt &optional _initial _history _default &rest _)
                   (push (list :prompt prompt :collection nil
                               :require-match nil :default nil :extra nil)
                         malebolge-test--prompts)
-                  (malebolge-test--answer-prompt prompt nil answer)))
+                  (malebolge-test--answer-prompt
+                   prompt nil malebolge-test--prompt-answers)))
                ((symbol-function 'message)
                 (lambda (string &rest args)
                   (push (apply #'format-message string args)
@@ -894,12 +896,17 @@ records `:extra', the `completion-extra-properties' in force."
   "Run BODY with `malebolge--client' answering from ANSWERS.
 ANSWERS is an alist of argv lists to reply plists.  BODY reads the calls
 from `malebolge-test--client-calls', each offer from `malebolge-test--offer'
-and each message from `malebolge-test--messages'."
+and each message from `malebolge-test--messages'.
+Both tables are bound under `malebolge-test--' names of their own: a
+stub that bound `answers' would capture a caller's variable of that
+name, and hand the client's replies to a prompt."
   (declare (indent 2) (debug t))
   `(let ((malebolge-test--client-calls nil)
-         (answers ,answers))
+         (malebolge-test--client-replies ,answers))
      (cl-letf (((symbol-function 'malebolge--client)
-                (lambda (args) (malebolge-test--answer-client args answers))))
+                (lambda (args)
+                  (malebolge-test--answer-client
+                   args malebolge-test--client-replies))))
        (malebolge-test--with-prompts ,answer ,@body))))
 
 (defmacro malebolge-test--with-fast-detach (&rest body)
@@ -2014,17 +2021,23 @@ The draft header says so explicitly rather than showing a stale path."
       (malebolge-test--reset))))
 
 (ert-deftest malebolge-set-context-takes-a-local-directory-and-sends-nothing ()
-  "C-c C-d stores the chosen directory, shows it, and writes no frame."
-  (malebolge-test--with-session
-    (malebolge--set-state :context 'absent)
-    (cl-letf (((symbol-function 'read-directory-name)
-               (lambda (&rest _) "/tmp/chosen/")))
-      (call-interactively #'malebolge-set-context))
-    (should (equal "/tmp/chosen/" (malebolge--state :context)))
-    (should (string-match-p "Host context: /tmp/chosen/"
-                            (malebolge-test--draft-header-text)))
-    (malebolge-test--wait)
-    (should (= 0 (length (malebolge-test--frames))))))
+  "C-c C-d stores the chosen directory, shows it, and writes no frame.
+The directory is a real one: a path that is not a local directory is
+refused, exactly as the daemon would refuse it."
+  (let ((chosen (file-name-as-directory
+                 (make-temp-file "malebolge-ert-chosen" t))))
+    (unwind-protect
+        (malebolge-test--with-session
+          (malebolge--set-state :context 'absent)
+          (cl-letf (((symbol-function 'read-directory-name)
+                     (lambda (&rest _) chosen)))
+            (call-interactively #'malebolge-set-context))
+          (should (equal chosen (malebolge--state :context)))
+          (should (string-match-p (regexp-quote chosen)
+                                  (malebolge-test--draft-header-text)))
+          (malebolge-test--wait)
+          (should (= 0 (length (malebolge-test--frames)))))
+      (delete-directory chosen t))))
 
 (ert-deftest malebolge-clearing-the-context-takes-a-prefix-argument ()
   "C-u C-c C-d clears the context without prompting, and the header says so."

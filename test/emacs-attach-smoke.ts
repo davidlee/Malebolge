@@ -628,6 +628,11 @@ ${framedHelpers(OVERALL_MS / 8)}
  * with a prefix argument first, so the submission carries a cleared selection rather
  * than the origin's.  The fake admits the frame and the draft's clearing is what proves
  * the frame got there: `kill-emacs' would end the client mid-write otherwise.
+ *
+ * The clear is a block of its own because `execute-kbd-macro' redisplays after each
+ * command, and a redisplay can leave the selected window's buffer current -- the
+ * transcript, which is read-only.  Re-entering the draft for the insert and the submit
+ * keeps the text where the operator would put it.
  */
 const wireFieldsElisp = (outFile: string, origin: string, keys: string, clear: boolean): string => `
 ${framedHelpers(OVERALL_MS / 8)}
@@ -635,8 +640,13 @@ ${framedHelpers(OVERALL_MS / 8)}
 (malebolge-attach)
 (unless (mlb-smoke-wait-text malebolge-buffer-name ${JSON.stringify(BEFORE)})
   (mlb-smoke-fail "the framed snapshot never arrived" ${JSON.stringify(outFile)}))
-(with-current-buffer (get-buffer malebolge-draft-buffer-name)
-${clear ? `  (execute-kbd-macro (kbd "C-u C-c C-d"))` : ""}
+${
+  clear
+    ? `(with-current-buffer (get-buffer malebolge-draft-buffer-name)
+  (execute-kbd-macro (kbd "C-u C-c C-d")))
+`
+    : ""
+}(with-current-buffer (get-buffer malebolge-draft-buffer-name)
   (goto-char (point-max))
   (insert ${JSON.stringify(WIRE_TEXT)})
   (execute-kbd-macro (kbd ${JSON.stringify(keys)})))

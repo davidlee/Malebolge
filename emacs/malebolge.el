@@ -1437,10 +1437,9 @@ torn down."
   (let* ((topics (malebolge--topics))
          (choice (malebolge--choose-topic topics))
          (topic (malebolge--topic-by-name topics choice)))
-    (if topic
-        (malebolge--topic-action (plist-get topic :name))
-      (malebolge--create-topic)
-      'none)))
+    (cond (topic (malebolge--topic-action (plist-get topic :name)))
+          (t (malebolge--create-topic)
+             'none))))
 
 (defun malebolge--refuse-pending-draft ()
   "Refuse a conversation switch while the draft holds unsent text."
