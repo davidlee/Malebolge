@@ -10,6 +10,6 @@ args = ["serve", "--mcp"]
 # is found: satan's, so writes rooted here are not view-overlaps-protected.
 # Pass cwd = "/home/david/dev/malebolge" on each call to run in this repo.
 [mcp_servers.quotient]
-command = "/home/david/.local/state/quotient/bin/quotient"
+command = "/home/david/.nix-profile/bin/quotient"
 cwd = "/home/david/dev/satan"
 tool_timeout_sec = 360     # policy maxima.wall_clock_s + 60

@@ -1,0 +1,41 @@
+memory_uid = "mem_01a1917efa3e79e082e152d539fd84aa"
+schema_version = 1
+memory_type = "fact"
+status = "active"
+title = "Sandbox has no postgres binaries; a real PG on 127.0.0.1:5432 wants a password we lack; ~/dev/pgjail (PGlite) is the usable local cluster"
+summary = "Inside the jail: no postgres/initdb/psql binaries, no nix, no /run/postgresql; the host's real cluster listens on 127.0.0.1:5432 needing SCRAM creds we lack. A self-contained PostgreSQL 18.6 (PGlite + pglite-socket + a psql shim) lives at ~/psql, default port 5433."
+created = "2026-10-31"
+updated = "2026-10-31"
+
+[scope]
+paths = ["/home/david/psql"]
+globs = []
+commands = []
+tags = ["jail", "postgres", "testing", "tooling"]
+workspace = "default"
+repo = "github.com/davidlee/Malebolge"
+repo_id_kind = "remote"
+repo_id_confidence = "high"
+
+[git]
+anchor_kind = "checkout_state"
+commit = ""
+tree = "f2f04efdd19e69e6f610b5945e56fe00611467a5"
+ref_name = "refs/heads/main"
+checkout_state_id = "e287d0af7b78556da673d2aa59a06f741998f7a2391503e89eecc72c7603d2a8"
+base_commit = "15da467c5e3b12fae2afc84b63c0a11f3d8a0df4"
+verified_sha = ""
+normalizer = "forget.checkout.v1"
+
+[review]
+verification_state = "unverified"
+reviewed = ""
+review_by = ""
+
+[trust]
+trust_level = "high"
+
+[ranking]
+severity = "medium"
+weight = 0
+

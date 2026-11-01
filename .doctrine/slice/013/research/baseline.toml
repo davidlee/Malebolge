@@ -1,0 +1,8 @@
+slice = "SL-013"
+date = "2026-10-31"
+
+[hashes]
+".doctrine/slice/013/design.md" = "d73d1d0208f67e48c5f041d42e411afedc22abb1040c80f8f0b6d0f9e65f7769"
+".doctrine/slice/013/plan.md" = "d9c736b31ea510453df171775f2de9cb9f121f8545832684a67164c61b59d9e1"
+".doctrine/slice/013/plan.toml" = "a9089034241354a95f5ae9eeb3fdb05a18111115b3ee9b131858a2992f7d6d12"
+".doctrine/slice/013/slice-013.md" = "0f46c986cc0eadd77b5edfe3697088a9f2307886c7ce3e33b2f621c4ba7b5687"

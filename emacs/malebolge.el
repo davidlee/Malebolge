@@ -50,7 +50,8 @@
 
 (require 'comint)
 (require 'json)
-(require 'special-mode)
+;; `special-mode' has no feature: it is defined in preloaded `simple.el', and
+;; `(require 'special-mode)' aborts every load of this file.
 (require 'subr-x)
 
 (defgroup malebolge nil

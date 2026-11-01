@@ -1583,5 +1583,663 @@ object, so the test hands it vectors for every array."
     (should-not (equal (malebolge-mail--plan-label newer)
                        (malebolge-mail--plan-label older)))))
 
+;;; PHASE-06: staging a plan line in Gnus, capturing acts
+;;
+;; Gnus is stubbed: the libraries load (they ship with Emacs) but nothing
+;; starts Gnus or touches IMAP.  The stubs mirror Gnus 31.1's signatures:
+;; `gnus-group-read-ephemeral-group' (gnus-group.el), `gnus-summary-limit',
+;; `gnus-summary-mark-article', `gnus-summary-set-process-mark' and
+;; `gnus-summary-move-article' (gnus-sum.el), `gnus-activate-group'
+;; (gnus-start.el), `gnus-alive-p' (gnus-util.el).  The summary buffer holds
+;; the real data shapes: `gnus-newsgroup-selection' is an nnselect artlist
+;; (so the real `nnselect-article-group' / `-number' run), and
+;; `gnus-newsgroup-data' holds `gnus-data-make' entries over
+;; `make-full-mail-header' headers.
+
+(require 'gnus-sum)
+(require 'nnselect)
+
+(defvar malebolge-mail--staged)
+(defvar malebolge-mail--via)
+(defvar malebolge-mail--pushing)
+
+(defconst malebolge-mail-test--plan-id "01JC8Z-20261030T140512345Z"
+  "Id of the golden plan (basic.json).")
+
+(defvar malebolge-mail-test--calls nil
+  "Stubbed Gnus calls, newest first.")
+(defvar malebolge-mail-test--specs nil
+  "The summary the ephemeral-group stub builds: (MESSAGE-ID GROUP UID) each.
+The article number of a spec is its 1-based position.")
+(defvar malebolge-mail-test--summary nil
+  "The summary buffer the ephemeral-group stub made.")
+(defvar malebolge-mail-test--movable :all
+  "Articles the `gnus-summary-move-article' stub moves: `:all' or a list.")
+
+(defun malebolge-mail-test--summary-buffer (group specs)
+  "A summary buffer for GROUP over SPECS, with Gnus's real data shapes."
+  (with-current-buffer (generate-new-buffer " *malebolge-mail-summary*")
+    (setq-local gnus-newsgroup-name group)
+    (setq-local gnus-newsgroup-selection
+                (vconcat (mapcar (lambda (spec) (vector (nth 1 spec) (nth 2 spec) 0))
+                                 specs)))
+    (setq-local gnus-newsgroup-articles (number-sequence 1 (length specs)))
+    (setq-local gnus-newsgroup-processable nil)
+    ;; Summary order is the reverse of article order.
+    (setq-local gnus-newsgroup-data
+                (reverse
+                 (cl-loop for spec in specs
+                          for number from 1
+                          collect (gnus-data-make
+                                   number gnus-unread-mark 1
+                                   (make-full-mail-header
+                                    number "subject" "from" "date"
+                                    (format "<%s>" (car spec)))
+                                   0))))
+    (current-buffer)))
+
+(defun malebolge-mail-test--stub-open (group _method &optional _activate
+                                             _quit-config _request-only
+                                             _select-articles parameters
+                                             _number)
+  "Stand-in for `gnus-group-read-ephemeral-group'."
+  (push (list 'open group parameters) malebolge-mail-test--calls)
+  (when malebolge-mail-test--specs
+    (let ((name (concat "nnselect:" group)))
+      (setq malebolge-mail-test--summary
+            (malebolge-mail-test--summary-buffer
+             name malebolge-mail-test--specs))
+      (set-buffer malebolge-mail-test--summary)
+      name)))
+
+(defun malebolge-mail-test--stub-move (&optional n to-newsgroup select-method
+                                                 _action)
+  "Stand-in for `gnus-summary-move-article': run the move hook per article."
+  (push (list 'move n to-newsgroup) malebolge-mail-test--calls)
+  (dolist (article gnus-newsgroup-processable)
+    (when (or (eq malebolge-mail-test--movable :all)
+              (memq article malebolge-mail-test--movable))
+      (run-hook-with-args 'gnus-summary-article-move-hook
+                          'move
+                          (gnus-data-header (gnus-data-find article))
+                          gnus-newsgroup-name to-newsgroup select-method))))
+
+(defmacro malebolge-mail-test--with-gnus (specs alive &rest body)
+  "Run BODY in a fresh plans directory with Gnus stubbed.
+SPECS is the summary `gnus-group-read-ephemeral-group' will build (nil:
+it opens nothing); ALIVE is what `gnus-alive-p' answers."
+  (declare (indent 2) (debug t))
+  `(malebolge-mail-test--with-plans-dir _dir
+     (let ((malebolge-mail-test--calls nil)
+           (malebolge-mail-test--summary nil)
+           (malebolge-mail-test--movable :all)
+           (malebolge-mail-test--specs ,specs)
+           (malebolge-mail--staged nil)
+           (malebolge-mail--via nil)
+           (malebolge-mail--pushing nil)
+           (malebolge-mail-server "fastmail"))
+       (cl-letf (((symbol-function 'gnus-alive-p) (lambda () ,alive))
+                 ((symbol-function 'message) #'ignore)
+                 ((symbol-function 'gnus-group-read-ephemeral-group)
+                  #'malebolge-mail-test--stub-open)
+                 ((symbol-function 'gnus-summary-limit)
+                  (lambda (articles &optional _pop)
+                    (push (list 'limit articles) malebolge-mail-test--calls)))
+                 ((symbol-function 'gnus-summary-mark-article)
+                  (lambda (&optional article mark _no-expire)
+                    (push (list 'mark article mark) malebolge-mail-test--calls)))
+                 ((symbol-function 'gnus-summary-set-process-mark)
+                  (lambda (article)
+                    (push article gnus-newsgroup-processable)
+                    (push (list 'process article) malebolge-mail-test--calls)))
+                 ((symbol-function 'gnus-activate-group)
+                  (lambda (group &optional _scan _dont-check _method _sub)
+                    (push (list 'activate group) malebolge-mail-test--calls)
+                    '(1 . 0)))
+                 ((symbol-function 'gnus-summary-move-article)
+                  #'malebolge-mail-test--stub-move))
+         (unwind-protect
+             (progn ,@body)
+           (when (buffer-live-p malebolge-mail-test--summary)
+             (kill-buffer malebolge-mail-test--summary))
+           (remove-hook 'gnus-summary-article-move-hook #'malebolge-mail--on-move)
+           (advice-remove 'nnselect-push-info #'malebolge-mail--bind-pushing)
+           (advice-remove 'gnus-request-set-mark #'malebolge-mail--on-set-mark))))))
+
+(defun malebolge-mail-test--calls (kind)
+  "Stubbed calls of KIND so far, oldest first, without the KIND."
+  (mapcar #'cdr
+          (nreverse (cl-remove-if-not (lambda (call) (eq (car call) kind))
+                                      (copy-sequence malebolge-mail-test--calls)))))
+
+(defun malebolge-mail-test--open-line (number)
+  "Run `malebolge-mail-open-line' on line NUMBER of the golden plan.
+It runs in the plan buffer, point on the line's heading."
+  (let ((buffer (malebolge-mail--show "/nonexistent/plan.json"
+                                      (malebolge-mail-test--golden))))
+    (unwind-protect
+        (with-current-buffer buffer
+          (malebolge-mail--goto-heading number)
+          (call-interactively #'malebolge-mail-open-line))
+      (kill-buffer buffer))))
+
+(defun malebolge-mail-test--acts ()
+  "The golden plan's act records, each as (MESSAGE-ID ACT FROM TO RESULT VIA)."
+  (mapcar (lambda (record)
+            (mapcar (lambda (key) (alist-get key record))
+                    '(message_id act from to result via)))
+          (malebolge-mail--read-acts malebolge-mail-test--plan-id)))
+
+(defun malebolge-mail-test--sorted (list)
+  "LIST sorted by printed form, for order-free comparison."
+  (sort (copy-sequence list)
+        (lambda (a b) (string< (format "%S" a) (format "%S" b)))))
+
+(defun malebolge-mail-test--staged-entries (group)
+  "Entries of the staged table for GROUP, sorted."
+  (malebolge-mail-test--sorted (nth 2 (cdr (assoc group malebolge-mail--staged)))))
+
+(defconst malebolge-mail-test--line-1-specs
+  '(("m2@example.com" "nnimap+fastmail:deduction/fy15" 77)
+    ("m1@example.com" "nnimap+fastmail:INBOX" 3001)
+    ("other@example.com" "nnimap+fastmail:INBOX" 5))
+  "Line 1 (archive to Archive): both messages present, in article order.")
+
+(defconst malebolge-mail-test--line-1-group
+  (concat "nnselect:malebolge-" malebolge-mail-test--plan-id "-1")
+  "The group name the stub returns for line 1.")
+
+(defconst malebolge-mail-test--line-1-entries
+  '(("m1@example.com" 2 "nnimap+fastmail:INBOX" 3001)
+    ("m2@example.com" 1 "nnimap+fastmail:deduction/fy15" 77))
+  "Staged entries for `malebolge-mail-test--line-1-specs'.")
+
+;;; VT-1: the query, the group spec, classification, set-mark mapping
+
+(ert-deftest malebolge-mail--query-emits-raw-imap-for-one-to-three-ids ()
+  (should (equal (malebolge-mail--query '("a@x"))
+                 "HEADER Message-ID \"<a@x>\""))
+  (should (equal (malebolge-mail--query '("a@x" "b@x"))
+                 (concat "OR HEADER Message-ID \"<a@x>\""
+                         " HEADER Message-ID \"<b@x>\"")))
+  (should (equal (malebolge-mail--query '("a@x" "b@x" "c@x"))
+                 (concat "OR OR HEADER Message-ID \"<a@x>\""
+                         " HEADER Message-ID \"<b@x>\""
+                         " HEADER Message-ID \"<c@x>\""))))
+
+(ert-deftest malebolge-mail--query-refuses-unusable-ids-and-empty-list ()
+  "Message-IDs are sender-chosen: the builder re-checks every one."
+  (dolist (bad '("" "a b" "a\"b" "a\\b" "<a@x>" "a>b" "/a@x" "a\nb"))
+    (should-error (malebolge-mail--query (list "ok@x" bad)) :type 'error))
+  (should-error (malebolge-mail--query nil) :type 'error)
+  ;; Negative control: a usable id passes the same path.
+  (should (stringp (malebolge-mail--query '("ok@x")))))
+
+(ert-deftest malebolge-mail--query-and-group-spec-from-fixture-line ()
+  "The group spec is the union of the messages' mailboxes, first seen first."
+  (let ((line (malebolge-mail-test--plan-line (malebolge-mail-test--golden) 1)))
+    (should (equal (malebolge-mail--group-spec line "fastmail")
+                   '(("nnimap:fastmail"
+                      "nnimap+fastmail:INBOX"
+                      "nnimap+fastmail:deduction/fy15"))))
+    (should (equal (malebolge-mail--query
+                    (mapcar (lambda (m) (alist-get 'message_id m))
+                            (alist-get 'messages line)))
+                   (concat "OR HEADER Message-ID \"<m1@example.com>\""
+                           " HEADER Message-ID \"<m2@example.com>\"")))))
+
+(ert-deftest malebolge-mail--staged-classify-stages-exact-snapshot-matches ()
+  (let* ((line (malebolge-mail-test--plan-line (malebolge-mail-test--golden) 1))
+         (result (malebolge-mail--classify
+                  line
+                  '((1 "m2@example.com" "nnimap+fastmail:deduction/fy15" 77)
+                    (2 "m1@example.com" "nnimap+fastmail:INBOX" 3001)
+                    (3 "other@example.com" "nnimap+fastmail:INBOX" 5))
+                  "fastmail")))
+    (should (equal (malebolge-mail-test--sorted (plist-get result :staged))
+                   malebolge-mail-test--line-1-entries))
+    (should (equal (sort (copy-sequence (plist-get result :shown)) #'<) '(1 2)))
+    (should-not (plist-get result :ambiguous))
+    (should-not (plist-get result :not-found))))
+
+(ert-deftest malebolge-mail--staged-classify-ambiguous-and-not-found ()
+  "A same-group duplicate and an out-of-snapshot match stage nothing."
+  (let* ((line (malebolge-mail-test--plan-line (malebolge-mail-test--golden) 1))
+         (result (malebolge-mail--classify
+                  line
+                  '((1 "m1@example.com" "nnimap+fastmail:INBOX" 10)
+                    (2 "m1@example.com" "nnimap+fastmail:INBOX" 11)
+                    (3 "m2@example.com" "nnimap+fastmail:Trash" 12)
+                    ;; Same id, but only the prefix of the server differs.
+                    (4 "m2@example.com" "nnimap+other:INBOX" 13))
+                  "fastmail")))
+    (should-not (plist-get result :staged))
+    (should (equal (sort (copy-sequence (plist-get result :shown)) #'<)
+                   '(1 2 3 4)))
+    (should (= 4 (length (plist-get result :ambiguous))))
+    ;; Ambiguous is not not_found.
+    (should-not (plist-get result :not-found)))
+  (let ((line (malebolge-mail-test--plan-line (malebolge-mail-test--golden) 1)))
+    (should (equal (plist-get (malebolge-mail--classify line nil "fastmail")
+                              :not-found)
+                   '("m1@example.com" "m2@example.com")))))
+
+(ert-deftest malebolge-mail--staged-classify-keeps-one-of-two-groups ()
+  "A message in two snapshot groups stages once per group."
+  (let* ((line (malebolge-mail-test--plan-line (malebolge-mail-test--golden) 1))
+         (result (malebolge-mail--classify
+                  line
+                  '((1 "m2@example.com" "nnimap+fastmail:INBOX" 1)
+                    (2 "m2@example.com" "nnimap+fastmail:deduction/fy15" 2))
+                  "fastmail")))
+    (should (= 2 (length (plist-get result :staged))))
+    (should (equal (plist-get result :not-found) '("m1@example.com")))))
+
+(ert-deftest malebolge-mail--set-mark-acts-maps-the-four-marks ()
+  (should (equal (malebolge-mail--set-mark-acts
+                  '(((3748) add (read)) ((3748) del (read))
+                    ((3748) add (tick)) ((3748) del (tick))))
+                 '((3748 . "mark_read") (3748 . "mark_unread")
+                   (3748 . "flag") (3748 . "unflag"))))
+  ;; Ranges are uncompressed; several marks in one delta each map.
+  (should (equal (malebolge-mail--set-mark-acts
+                  '((((1 . 3) 7) add (read tick))))
+                 '((1 . "mark_read") (2 . "mark_read") (3 . "mark_read")
+                   (7 . "mark_read") (1 . "flag") (2 . "flag") (3 . "flag")
+                   (7 . "flag")))))
+
+(ert-deftest malebolge-mail--set-mark-acts-ignores-set-and-other-marks ()
+  (should-not (malebolge-mail--set-mark-acts
+               '(((3748) set (read tick)) ((3748) add (dormant))
+                 ((3748) del (expire)) ((3748) add (seen))))))
+
+;;; VT-2: open-line stages by Message-ID
+
+(ert-deftest malebolge-mail-open-line-stages-by-message-id-in-malebolge-mail--staged ()
+  (malebolge-mail-test--with-gnus malebolge-mail-test--line-1-specs t
+    (malebolge-mail-test--open-line 1)
+    ;; Opened the right group, with the raw IMAP query and the union of groups.
+    (let* ((open (car (malebolge-mail-test--calls 'open)))
+           (params (nth 1 open))
+           (args (alist-get 'nnselect-args
+                            (alist-get 'nnselect-specs params))))
+      (should (equal (car open)
+                     (concat "malebolge-" malebolge-mail-test--plan-id "-1")))
+      (should (equal (alist-get 'query (alist-get 'search-query-spec args))
+                     (malebolge-mail--query '("m1@example.com" "m2@example.com"))))
+      (should (equal (alist-get 'search-group-spec args)
+                     '(("nnimap:fastmail" "nnimap+fastmail:INBOX"
+                        "nnimap+fastmail:deduction/fy15"))))
+      (should (eq (alist-get 'nnselect-function
+                             (alist-get 'nnselect-specs params))
+                  'gnus-search-run-query))
+      (should (assq 'nnselect-artlist params)))
+    ;; The table maps the returned group to (PLAN-ID LINE ENTRIES).
+    (let ((staged (cdr (assoc malebolge-mail-test--line-1-group
+                              malebolge-mail--staged))))
+      (should (equal (car staged) malebolge-mail-test--plan-id))
+      (should (= 1 (alist-get 'line (nth 1 staged)))))
+    (should (equal (malebolge-mail-test--staged-entries
+                    malebolge-mail-test--line-1-group)
+                   malebolge-mail-test--line-1-entries))
+    ;; Limited to exactly the line's articles; the third is not shown.
+    (should (equal (sort (copy-sequence (car (car (malebolge-mail-test--calls 'limit))))
+                         #'<)
+                   '(1 2)))
+    ;; An archive line process-marks the staged ARTICLES, not summary positions.
+    (should (equal (malebolge-mail-test--sorted
+                    (malebolge-mail-test--calls 'process))
+                   '((1) (2))))
+    (should-not (malebolge-mail-test--calls 'mark))
+    (should-not (malebolge-mail-test--acts))
+    ;; The staged-summary keymap is on, in the summary only.
+    (should (buffer-local-value 'malebolge-mail-staged-mode
+                                malebolge-mail-test--summary))
+    (should-not malebolge-mail-staged-mode)))
+
+(ert-deftest malebolge-mail-open-line-stages-the-mark-per-article ()
+  "Each action's mark lands on the staged article, whatever the summary order."
+  (dolist (case '((3 ("m4@example.org" "nnimap+fastmail:INBOX" 9) mark-read)
+                  (4 ("m5@example.com" "nnimap+fastmail:INBOX" 9) mark-unread)
+                  (5 ("m6@example.com" "nnimap+fastmail:INBOX" 9) flag)
+                  (6 ("m7@example.com" "nnimap+fastmail:INBOX" 9) unflag)
+                  (7 ("e81f.alert@anz-secure.co" "nnimap+fastmail:INBOX" 9) delete)))
+    (let ((number (nth 0 case)) (spec (nth 1 case)) (kind (nth 2 case)))
+      (malebolge-mail-test--with-gnus
+          (list '("pad@example.com" "nnimap+fastmail:INBOX" 1) spec
+                '("pad2@example.com" "nnimap+fastmail:INBOX" 2))
+          t
+        (malebolge-mail-test--open-line number)
+        (pcase kind
+          ('mark-read (should (equal (malebolge-mail-test--calls 'mark)
+                                     (list (list 2 gnus-del-mark)))))
+          ((or 'mark-unread 'unflag)
+           (should (equal (malebolge-mail-test--calls 'mark)
+                          (list (list 2 gnus-unread-mark)))))
+          ('flag (should (equal (malebolge-mail-test--calls 'mark)
+                                (list (list 2 gnus-ticked-mark)))))
+          ('delete (should (equal (malebolge-mail-test--calls 'process) '((2))))))
+        (unless (eq kind 'delete)
+          (should-not (malebolge-mail-test--calls 'process)))
+        (should (equal (car (car (malebolge-mail-test--calls 'limit))) '(2)))))))
+
+(ert-deftest malebolge-mail-open-line-logs-not_found-for-a-missing-message ()
+  "A message with no article logs not_found; the present one is staged."
+  (malebolge-mail-test--with-gnus
+      '(("m1@example.com" "nnimap+fastmail:INBOX" 3001))
+      t
+    (malebolge-mail-test--open-line 1)
+    (should (equal (malebolge-mail-test--staged-entries
+                    malebolge-mail-test--line-1-group)
+                   '(("m1@example.com" 1 "nnimap+fastmail:INBOX" 3001))))
+    ;; Archive lines log the act `move', to the target, from null.
+    (should (equal (malebolge-mail-test--acts)
+                   '(("m2@example.com" "move" :null "Archive"
+                      "not_found" "malebolge"))))))
+
+(ert-deftest malebolge-mail-open-line-logs-not_found-for-a-flag-line ()
+  "Non-move lines log their own action, with no target."
+  (malebolge-mail-test--with-gnus '(("pad@example.com" "nnimap+fastmail:INBOX" 1)) t
+    (malebolge-mail-test--open-line 5)
+    (should (equal (malebolge-mail-test--acts)
+                   '(("m6@example.com" "flag" :null :null
+                      "not_found" "malebolge"))))
+    (should-not (malebolge-mail-test--calls 'mark))))
+
+(ert-deftest malebolge-mail-open-line-nil-group-logs-not_found-for-all ()
+  "Gnus opening nothing is no articles found: all not_found, nothing staged."
+  (malebolge-mail-test--with-gnus nil t
+    (malebolge-mail-test--open-line 1)
+    (should-not malebolge-mail--staged)
+    (should-not (malebolge-mail-test--calls 'limit))
+    (should (equal (malebolge-mail-test--sorted (malebolge-mail-test--acts))
+                   '(("m1@example.com" "move" :null "Archive"
+                      "not_found" "malebolge")
+                     ("m2@example.com" "move" :null "Archive"
+                      "not_found" "malebolge"))))))
+
+(ert-deftest malebolge-mail-open-line-extra-matches-stage-and-log-nothing ()
+  "A same-group duplicate and an out-of-snapshot match are shown only."
+  (malebolge-mail-test--with-gnus
+      '(("m1@example.com" "nnimap+fastmail:INBOX" 10)
+        ("m1@example.com" "nnimap+fastmail:INBOX" 11)
+        ("m2@example.com" "nnimap+fastmail:Trash" 12))
+      t
+    (malebolge-mail-test--open-line 1)
+    (should-not (malebolge-mail-test--staged-entries
+                 malebolge-mail-test--line-1-group))
+    (should (assoc malebolge-mail-test--line-1-group malebolge-mail--staged))
+    (should (equal (sort (copy-sequence (car (car (malebolge-mail-test--calls 'limit))))
+                         #'<)
+                   '(1 2 3)))
+    (should-not (malebolge-mail-test--calls 'process))
+    (should-not (malebolge-mail-test--calls 'mark))
+    (should-not (malebolge-mail-test--acts))))
+
+(ert-deftest malebolge-mail-open-line-reopening-replaces-the-staged-entry ()
+  (malebolge-mail-test--with-gnus malebolge-mail-test--line-1-specs t
+    (malebolge-mail-test--open-line 1)
+    (malebolge-mail-test--open-line 1)
+    (should (= 1 (length malebolge-mail--staged)))))
+
+(ert-deftest malebolge-mail-open-line-summary-format-holds-no-plan-text ()
+  "The eval'd summary-line-format group parameter is built from Gnus's own."
+  (malebolge-mail-test--with-gnus malebolge-mail-test--line-1-specs t
+    (malebolge-mail-test--open-line 1)
+    (let* ((params (nth 1 (car (malebolge-mail-test--calls 'open))))
+           (form (cadr (assq 'gnus-summary-line-format params))))
+      (should (stringp form))
+      (should (string-match-p "%uM" form))
+      (should (string-suffix-p gnus-summary-line-format form))
+      (should-not (string-match-p "example" form)))))
+
+(ert-deftest malebolge-mail-open-line-needs-a-running-gnus ()
+  "With Gnus not alive it is a user-error, and nothing is installed or opened."
+  (malebolge-mail-test--with-gnus malebolge-mail-test--line-1-specs nil
+    (should-error (malebolge-mail-test--open-line 1) :type 'user-error)
+    (should-not malebolge-mail-test--calls)
+    (should-not malebolge-mail--staged)
+    (should-not (memq #'malebolge-mail--on-move gnus-summary-article-move-hook))
+    (should-not (advice-member-p #'malebolge-mail--on-set-mark
+                                 'gnus-request-set-mark))))
+
+(ert-deftest malebolge-mail-open-line-needs-a-line-at-point ()
+  (malebolge-mail-test--with-gnus malebolge-mail-test--line-1-specs t
+    (let ((buffer (malebolge-mail--show "/nonexistent/plan.json"
+                                        (malebolge-mail-test--golden))))
+      (unwind-protect
+          (with-current-buffer buffer
+            (goto-char (point-min))
+            (should-error (call-interactively #'malebolge-mail-open-line)
+                          :type 'user-error))
+        (kill-buffer buffer)))
+    (should-not malebolge-mail-test--calls)))
+
+(ert-deftest malebolge-mail-open-line-is-bound-to-ret-in-the-plan-buffer ()
+  (should (eq (lookup-key malebolge-mail-plan-mode-map (kbd "RET"))
+              #'malebolge-mail-open-line))
+  (malebolge-mail-test--with-gnus malebolge-mail-test--line-1-specs t
+    (let ((buffer (malebolge-mail--show "/nonexistent/plan.json"
+                                        (malebolge-mail-test--golden))))
+      (unwind-protect
+          (with-current-buffer buffer
+            (malebolge-mail--goto-heading 1)
+            (should (eq (key-binding (kbd "RET")) #'malebolge-mail-open-line))
+            (call-interactively (key-binding (kbd "RET"))))
+        (kill-buffer buffer)))
+    (should (assoc malebolge-mail-test--line-1-group malebolge-mail--staged))))
+
+(ert-deftest malebolge-mail-open-line-installs-capture-once ()
+  (malebolge-mail-test--with-gnus malebolge-mail-test--line-1-specs t
+    (malebolge-mail-test--open-line 1)
+    (malebolge-mail-test--open-line 1)
+    (should (= 1 (cl-count #'malebolge-mail--on-move
+                           gnus-summary-article-move-hook)))
+    (should (advice-member-p #'malebolge-mail--bind-pushing 'nnselect-push-info))
+    (should (advice-member-p #'malebolge-mail--on-set-mark 'gnus-request-set-mark))))
+
+(ert-deftest malebolge-mail-staged-summary-shows-the-staged-action ()
+  "`gnus-user-format-function-M' names the staged action of a staged article."
+  (malebolge-mail-test--with-gnus malebolge-mail-test--line-1-specs t
+    (malebolge-mail-test--open-line 1)
+    (with-current-buffer malebolge-mail-test--summary
+      (let ((staged (gnus-data-header (gnus-data-find 2)))
+            (unstaged (gnus-data-header (gnus-data-find 3))))
+        (should (string-match-p "\\`ARCHIVE.*Archive\\'"
+                                (gnus-user-format-function-M staged)))
+        (should (equal "" (gnus-user-format-function-M unstaged)))))
+    ;; Outside a staged group it is empty.
+    (with-temp-buffer
+      (setq-local gnus-newsgroup-name "nnimap+fastmail:INBOX")
+      (should (equal "" (gnus-user-format-function-M
+                         (make-full-mail-header 2 "s" "f" "d" "<m1@example.com>")))))))
+
+;;; VT-3: malebolge-mail-move, the move hook, set-mark capture
+
+(defun malebolge-mail-test--in-summary (thunk)
+  "Call THUNK in the staged summary buffer."
+  (with-current-buffer malebolge-mail-test--summary
+    (funcall thunk)))
+
+(ert-deftest malebolge-mail-move-logs-ok-via-malebolge ()
+  (malebolge-mail-test--with-gnus malebolge-mail-test--line-1-specs t
+    (malebolge-mail-test--open-line 1)
+    (malebolge-mail-test--in-summary #'malebolge-mail-move)
+    ;; Moved process-marked articles to the target path on the plan's server.
+    (should (equal (malebolge-mail-test--calls 'activate)
+                   '(("nnimap+fastmail:Archive"))))
+    (should (equal (malebolge-mail-test--calls 'move)
+                   '((nil "nnimap+fastmail:Archive"))))
+    (should (equal (malebolge-mail-test--sorted (malebolge-mail-test--acts))
+                   '(("m1@example.com" "move" "INBOX" "Archive" "ok" "malebolge")
+                     ("m2@example.com" "move" "deduction/fy15" "Archive" "ok"
+                      "malebolge"))))
+    (should-not malebolge-mail--via)))
+
+(ert-deftest malebolge-mail-move-logs-failed-for-an-unmoved-article ()
+  (malebolge-mail-test--with-gnus malebolge-mail-test--line-1-specs t
+    (malebolge-mail-test--open-line 1)
+    (setq malebolge-mail-test--movable '(2))
+    (malebolge-mail-test--in-summary #'malebolge-mail-move)
+    (should (equal (malebolge-mail-test--sorted (malebolge-mail-test--acts))
+                   '(("m1@example.com" "move" "INBOX" "Archive" "ok" "malebolge")
+                     ("m2@example.com" "move" "deduction/fy15" "Archive" "failed"
+                      "malebolge"))))))
+
+(ert-deftest malebolge-mail-move-logs-failed-when-the-move-signals ()
+  (malebolge-mail-test--with-gnus malebolge-mail-test--line-1-specs t
+    (malebolge-mail-test--open-line 1)
+    (cl-letf (((symbol-function 'gnus-summary-move-article)
+               (lambda (&rest _) (error "Server went away"))))
+      (should-error (malebolge-mail-test--in-summary #'malebolge-mail-move)))
+    (should (equal (malebolge-mail-test--sorted
+                    (mapcar (lambda (act) (nth 4 act)) (malebolge-mail-test--acts)))
+                   '("failed" "failed")))
+    (should-not malebolge-mail--via)))
+
+(ert-deftest malebolge-mail-move-refuses-outside-a-move-line ()
+  (malebolge-mail-test--with-gnus
+      '(("m4@example.org" "nnimap+fastmail:INBOX" 9))
+      t
+    (malebolge-mail-test--open-line 3)
+    (should-error (malebolge-mail-test--in-summary #'malebolge-mail-move)
+                  :type 'user-error)
+    (should-not (malebolge-mail-test--calls 'move))
+    ;; And in a summary that is not staged at all.
+    (with-temp-buffer
+      (setq-local gnus-newsgroup-name "nnimap+fastmail:INBOX")
+      (should-error (malebolge-mail-move) :type 'user-error))
+    (should-not (malebolge-mail-test--calls 'move))))
+
+(ert-deftest malebolge-mail-move-refuses-without-process-marks ()
+  "Otherwise Gnus would move the current article instead."
+  (malebolge-mail-test--with-gnus malebolge-mail-test--line-1-specs t
+    (malebolge-mail-test--open-line 1)
+    (with-current-buffer malebolge-mail-test--summary
+      (setq gnus-newsgroup-processable nil)
+      (should-error (malebolge-mail-move) :type 'user-error))
+    (should-not (malebolge-mail-test--calls 'move))
+    (should-not (malebolge-mail-test--acts))))
+
+(ert-deftest malebolge-mail-move-refuses-when-the-target-group-is-missing ()
+  (malebolge-mail-test--with-gnus malebolge-mail-test--line-1-specs t
+    (malebolge-mail-test--open-line 1)
+    (cl-letf (((symbol-function 'gnus-activate-group) (lambda (&rest _) nil)))
+      (let ((err (should-error
+                  (malebolge-mail-test--in-summary #'malebolge-mail-move)
+                  :type 'user-error)))
+        (should (string-match-p "nnimap\\+fastmail:Archive"
+                                (error-message-string err)))))
+    (should-not (malebolge-mail-test--calls 'move))
+    (should-not (malebolge-mail-test--acts))))
+
+(ert-deftest malebolge-mail-move-is-on-b-m-in-staged-summaries-only ()
+  (should (eq (lookup-key malebolge-mail-staged-mode-map (kbd "B M"))
+              #'malebolge-mail-move))
+  (malebolge-mail-test--with-gnus malebolge-mail-test--line-1-specs t
+    (malebolge-mail-test--open-line 1)
+    (with-current-buffer malebolge-mail-test--summary
+      (should (eq (key-binding (kbd "B M")) #'malebolge-mail-move)))))
+
+(ert-deftest malebolge-mail-move-hook-logs-ok-via-gnus-for-a-stock-move ()
+  "Outside `malebolge-mail-move', the same hook records via gnus."
+  (malebolge-mail-test--with-gnus malebolge-mail-test--line-1-specs t
+    (malebolge-mail-test--open-line 1)
+    (with-current-buffer malebolge-mail-test--summary
+      (run-hook-with-args 'gnus-summary-article-move-hook
+                          'move (gnus-data-header (gnus-data-find 2))
+                          gnus-newsgroup-name "nnimap+fastmail:Receipts" nil))
+    (should (equal (malebolge-mail-test--acts)
+                   '(("m1@example.com" "move" "INBOX" "Receipts" "ok" "gnus"))))))
+
+(ert-deftest malebolge-mail-move-hook-ignores-other-groups-and-actions ()
+  (malebolge-mail-test--with-gnus malebolge-mail-test--line-1-specs t
+    (malebolge-mail-test--open-line 1)
+    (let ((header (gnus-data-header
+                   (with-current-buffer malebolge-mail-test--summary
+                     (gnus-data-find 2)))))
+      (run-hook-with-args 'gnus-summary-article-move-hook
+                          'move header "nnimap+fastmail:INBOX"
+                          "nnimap+fastmail:Archive" nil)
+      (dolist (action '(copy crosspost respool))
+        (run-hook-with-args 'gnus-summary-article-move-hook
+                            action header malebolge-mail-test--line-1-group
+                            "nnimap+fastmail:Archive" nil)))
+    (should-not (malebolge-mail-test--acts))))
+
+(ert-deftest malebolge-mail--pushing-bound-by-the-push-advice ()
+  (let (seen)
+    (malebolge-mail--bind-pushing
+     (lambda (group) (setq seen (list group malebolge-mail--pushing)))
+     "nnselect:g")
+    (should (equal seen '("nnselect:g" "nnselect:g")))
+    (should-not malebolge-mail--pushing)))
+
+(ert-deftest malebolge-mail--pushing-gates-set-mark-capture-and-maps-all-four ()
+  (malebolge-mail-test--with-gnus malebolge-mail-test--line-1-specs t
+    (malebolge-mail-test--open-line 1)
+    (let ((action '(((3001) add (read)) ((3001) del (read))
+                    ((3001) add (tick)) ((3001) del (tick)))))
+      ;; Outside a push: nothing.
+      (malebolge-mail--on-set-mark "nnimap+fastmail:INBOX" action)
+      (should-not (malebolge-mail-test--acts))
+      ;; Pushing a group that is not staged: nothing.
+      (let ((malebolge-mail--pushing "nnselect:other"))
+        (malebolge-mail--on-set-mark "nnimap+fastmail:INBOX" action))
+      (should-not (malebolge-mail-test--acts))
+      ;; Pushing the staged group: one ok record per mapped delta.
+      (let ((malebolge-mail--pushing malebolge-mail-test--line-1-group))
+        (malebolge-mail--on-set-mark "nnimap+fastmail:INBOX" action))
+      (should (equal (mapcar (lambda (act) (list (nth 1 act) (nth 2 act) (nth 3 act)
+                                                 (nth 4 act) (nth 5 act)))
+                             (malebolge-mail-test--acts))
+                     '(("mark_read" "INBOX" :null "ok" "gnus")
+                       ("mark_unread" "INBOX" :null "ok" "gnus")
+                       ("flag" "INBOX" :null "ok" "gnus")
+                       ("unflag" "INBOX" :null "ok" "gnus")))))))
+
+(ert-deftest malebolge-mail--pushing-capture-matches-group-and-uid-and-skips-set ()
+  (malebolge-mail-test--with-gnus malebolge-mail-test--line-1-specs t
+    (malebolge-mail-test--open-line 1)
+    (let ((malebolge-mail--pushing malebolge-mail-test--line-1-group))
+      ;; Wrong group, wrong UID, a `set' delta, unmapped marks: nothing.
+      (malebolge-mail--on-set-mark "nnimap+fastmail:Archive" '(((3001) add (read))))
+      (malebolge-mail--on-set-mark "nnimap+fastmail:INBOX" '(((3002) add (read))))
+      (malebolge-mail--on-set-mark "nnimap+fastmail:INBOX" '(((3001) set (read tick))))
+      (malebolge-mail--on-set-mark "nnimap+fastmail:INBOX"
+                                   '(((3001) add (dormant)) ((3001) del (expire))))
+      (should-not (malebolge-mail-test--acts))
+      ;; Another staged entry's group and UID: logged for it alone.
+      (malebolge-mail--on-set-mark "nnimap+fastmail:deduction/fy15"
+                                   '(((77) add (tick))))
+      (should (equal (malebolge-mail-test--acts)
+                     '(("m2@example.com" "flag" "deduction/fy15" :null "ok" "gnus"))))
+      ;; Inside malebolge-mail-move the via is malebolge.
+      (let ((malebolge-mail--via "malebolge"))
+        (malebolge-mail--on-set-mark "nnimap+fastmail:INBOX" '(((3001) add (read)))))
+      (should (equal (nth 5 (car (last (malebolge-mail-test--acts))))
+                     "malebolge")))))
+
+(ert-deftest malebolge-mail--pushing-capture-and-move-hook-never-signal ()
+  "An error in either would abort the operator's Gnus move or push."
+  (malebolge-mail-test--with-gnus malebolge-mail-test--line-1-specs t
+    (malebolge-mail-test--open-line 1)
+    (let ((warnings 0))
+      (cl-letf (((symbol-function 'display-warning)
+                 (lambda (&rest _) (cl-incf warnings))))
+        (let ((malebolge-mail--pushing malebolge-mail-test--line-1-group))
+          (dolist (garbage '(garbage 42 "text" (1 2 3) ((nil add (read)))
+                                    (((a b) add (read)))))
+            (malebolge-mail--on-set-mark "nnimap+fastmail:INBOX" garbage))
+          (malebolge-mail--on-set-mark nil nil))
+        (malebolge-mail--on-move 'move "not-a-header"
+                                 malebolge-mail-test--line-1-group
+                                 "nnimap+fastmail:Archive" nil)
+        (malebolge-mail--on-move 'move nil nil nil nil)
+        (malebolge-mail--on-move nil nil nil nil nil))
+      ;; The garbage reached the code (it warned) and nothing was logged.
+      (should (> warnings 0))
+      (should-not (malebolge-mail-test--acts)))))
+
 (provide 'malebolge-mail-ert)
 ;;; malebolge-mail-ert.el ends here
