@@ -1399,17 +1399,21 @@ the transcript says who said it, so it is not read as daemon text."
     (malebolge-test--reset)))
 
 (ert-deftest malebolge-invalid-first-record-stops-the-attachment ()
-  "A first record that is not the hello is a startup failure, not text."
+  "A first record that is not the hello is a startup failure, not text.
+Its payload may appear quoted among the client's own diagnostics, but it
+is never applied: no transcript line is the text the record carried."
   (unwind-protect
       (progn
         (malebolge-test--attach-raw)
         (malebolge-test--deliver (get-buffer malebolge-buffer-name)
                                  "{\"type\":\"text\",\"text\":\"hi\"}\n")
         (should (eq 'failed (malebolge--state :phase)))
-        (should-not (string-match-p "\\bhi\\b"
-                                    (with-current-buffer (get-buffer
-                                                          malebolge-buffer-name)
-                                      (buffer-string)))))
+        (let ((text (with-current-buffer (get-buffer malebolge-buffer-name)
+                      (buffer-string))))
+          (should-not (string-match-p "^hi$" text))
+          (should (string-match-p "did not start the framed protocol" text))
+          (should (string-match-p "the client said:" text)))
+        (should (string-match-p "Queue unavailable" (malebolge-test--queue-text))))
     (malebolge-test--reset)))
 
 (ert-deftest malebolge-startup-output-is-bounded ()

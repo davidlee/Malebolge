@@ -423,11 +423,14 @@ CONTEXT is the symbol `absent', the symbol `null', or a string path."
                           (malebolge--field context-field))
                   'utf-8))))
 
-(defun malebolge--request-id (content mode context)
+(defun malebolge--request-id (content mode context &optional nonce)
   "The negotiated request id for CONTENT, MODE and CONTEXT.
-A fresh nonce, a period, and the payload's digest: the id is stable
-only for one identical payload."
-  (concat (malebolge--nonce) "." (malebolge--digest content mode context)))
+NONCE, or a fresh one, then a period, and the payload's digest: the id
+is stable only for one identical payload, so an explicit resend of a
+retained snapshot passes that snapshot's own NONCE to reuse its id."
+  (concat (or nonce (malebolge--nonce))
+          "."
+          (malebolge--digest content mode context)))
 
 ;;; Reading framed records
 
@@ -888,9 +891,25 @@ this attachment has none."
              (equal (plist-get entry :profile) (car target))
              (equal (plist-get entry :conversation) (cdr target))))))
 
+(defun malebolge--tracked-payload-entry (text mode context)
+  "The most recent tracked submission whose payload is TEXT, MODE, CONTEXT.
+The tracked entry is what makes a resend the *same* submission: it
+carries the nonce its request id was minted with, so the identical
+payload can be sent under the identical id."
+  (let (found)
+    (dolist (entry (malebolge--state :pending) found)
+      (when (and (equal text (plist-get entry :snapshot))
+                 (equal mode (plist-get entry :mode))
+                 (equal context (plist-get entry :context)))
+        (setq found entry)))))
+
 (defun malebolge--send-snapshot (text)
   "Send TEXT as one operator input, tracking it until an outcome."
-  (let* ((request-id (malebolge--request-id text "followUp" 'absent))
+  (let* ((mode "followUp")
+         (context 'absent)
+         (tracked (malebolge--tracked-payload-entry text mode context))
+         (nonce (or (plist-get tracked :nonce) (malebolge--nonce)))
+         (request-id (malebolge--request-id text mode context nonce))
          (entry (malebolge--pending-for request-id)))
     (cond
      ((and entry (not (plist-get entry :resolved)))
@@ -909,9 +928,10 @@ acknowledgement; send the same text to resend it, or M-x malebolge-recover"))
       (malebolge--set-state
        :pending (append (malebolge--state :pending)
                         (list (list :request-id request-id
+                                    :nonce nonce
                                     :snapshot text
-                                    :mode "followUp"
-                                    :context 'absent
+                                    :mode mode
+                                    :context context
                                     :generation (malebolge--state :generation)
                                     :profile nil :conversation nil
                                     :status nil :cleared nil
