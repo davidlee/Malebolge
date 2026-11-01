@@ -846,7 +846,9 @@ async function checkTargetedAttach(dir: string): Promise<void> {
     equal(framesOf(received.items, "list"), [{ type: "list" }], "the picker's listing frames");
     equal(
       framesOf(received.items, "attach"),
-      [{ type: "attach", conversation: CHOSEN }],
+      // The client negotiates on every attachment, so the frame carries the grant it asks
+      // for as well as the target the picker chose.
+      [{ type: "attach", conversation: CHOSEN, capabilities: CAPABILITIES }],
       "the argv the picker chose",
     );
     expect(
@@ -891,7 +893,7 @@ async function checkNewInTopic(dir: string): Promise<void> {
     );
     equal(
       framesOf(received.items, "attach"),
-      [{ type: "attach", topic: TOPIC, new: true }],
+      [{ type: "attach", topic: TOPIC, new: true, capabilities: CAPABILITIES }],
       "the argv the topic choice named",
     );
     expect(
