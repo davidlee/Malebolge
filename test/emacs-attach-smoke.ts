@@ -1,5 +1,5 @@
 // End-to-end smoke (SL-001 PHASE-05, design §6): batch Emacs running
-// `emacs/malebolge.el` over the real `malebolge-attach --emacs`, against a fake
+// `emacs/malebolge.el` over the real `malebolge-attach`, against a fake
 // daemon on a unix socket. A plain node script, not a vitest file: it shells
 // out to emacs, which `vitest run` should not do.
 //
@@ -12,7 +12,13 @@
 //   4. (SL-002 PHASE-03) a prefix-argument attach lists the store, picks from
 //      the daemon's own ids, and sends the chosen target's argv;
 //   5. (SL-010 PHASE-07) `new' asks for a topic over the daemon's `--topics'
-//      names and sends `--topic NAME --new`.
+//      names and sends `--topic NAME --new`;
+//   6. (SL-013 PHASE-06) a `--emacs-v1' attach shows the answer in the
+//      transcript, with no record envelope leaking into it;
+//   7. the draft survives the send and clears only on the matching admission,
+//      whose request id the wire carries in the negotiated grammar;
+//   8. a queue frame fills `*malebolge-queue*' with both rows, controls escaped;
+//   9. an executable that refuses `--emacs-v1' is reported as skew, draft kept.
 //
 // Event order: like the real daemon, the fake echoes a draft submitted
 // mid-answer only after the answer ends. pi-durable queues input to a busy
@@ -20,10 +26,11 @@
 // message_end lands at a boundary; render.test.ts covers the interleaved order.
 
 import { spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
 import type { Socket } from "node:net";
 import { join } from "node:path";
-import { isRecord } from "../src/json.ts";
+import { isRecord, type JsonRecord } from "../src/json.ts";
 import { encodeLine, lineSplitter } from "../src/ndjson.ts";
 import { serveUnix } from "../src/unix-socket.ts";
 import { type Recorder, recorder, tempDir } from "./fixtures.ts";
@@ -52,6 +59,25 @@ const LISTED = [9, CHOSEN, 3];
 /** The topic the new-conversation check chooses, among the names the fake reports. */
 const TOPIC = "work";
 
+/** The one grant a framed `--emacs-v1' connection asks for, and the fake must give back. */
+const CAPABILITIES: readonly string[] = ["sl013-v1"];
+
+/** The negotiated request id: a 32-hex nonce, a period, and a 64-hex SHA-256 digest. */
+const REQUEST_ID = /^[0-9a-f]{32}\.[0-9a-f]{64}$/;
+
+/** A startup failure, in either of the words the client may use for it. */
+const STARTUP_FAILURE = /incompatible|did not start the framed protocol/;
+
+/** The two rows the fake queue reports: a human steer and a follow-up, ids the view must show. */
+const STEER_SUBMISSION = 4101;
+const FOLLOW_SUBMISSION = 4202;
+/**
+ * The steer row's preview, spelled as the daemon spells it: `escapedControls` sends every
+ * control as a visible `\uXXXX`, so this is 14 characters and the view shows the escape.
+ */
+const STEER_TEXT = "ring\\u0007bell";
+const FOLLOW_TEXT = "and then this one";
+
 /** The draft: leading spaces, an interior blank line, a slash line, trailing spaces. */
 const DRAFT = "first line\n\n  /not a command\nlast  ";
 const BEFORE = "Satan speaks first.";
@@ -76,6 +102,26 @@ async function within<T>(promise: Promise<T>, ms: number, what: string): Promise
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Resolve once `path` exists, or fail after `ms`.
+ * The Emacs checkpoints below are files it writes at an assertion point, so waiting for
+ * one is how a daemon's reply is ordered after that point rather than racing it.
+ */
+async function waitForFile(path: string, ms: number, what: string): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if (existsSync(path)) {
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      setTimeout(() => {
+        resolve();
+      }, 20);
+    });
+  }
+  throw timeout(what);
 }
 
 // ---------------------------------------------------------------------------
@@ -144,6 +190,50 @@ const topicsReply = (): Record<string, unknown> => ({
   type: "topics",
   profile: "room",
   topics: [{ name: "default" }, { name: TOPIC, cwd: "/tmp" }],
+});
+
+/**
+ * The admission the fake daemon reports for the one operator input it admitted:
+ * the same request id the input carried, the first revision of the connection.
+ */
+const admissionOf = (requestId: string): unknown => ({
+  type: "admission",
+  profile: "room",
+  conversation: 1,
+  requestId,
+  status: "queued",
+  revision: 1,
+});
+
+/**
+ * The queue the fake daemon reports after that admission: a complete replacement
+ * with one human steer and one follow-up, at the next revision of the connection.
+ * The steer's preview carries an escaped control, as the daemon's own projection
+ * escapes one before a frame.
+ */
+const queueOf = (): unknown => ({
+  type: "queue",
+  profile: "room",
+  conversation: 1,
+  revision: 2,
+  state: "ok",
+  rows: [
+    {
+      submission: STEER_SUBMISSION,
+      mode: "steer",
+      actor: "user",
+      text: STEER_TEXT,
+      textTruncated: false,
+    },
+    {
+      submission: FOLLOW_SUBMISSION,
+      mode: "followUp",
+      actor: "user",
+      text: FOLLOW_TEXT,
+      textTruncated: false,
+    },
+  ],
+  truncated: false,
 });
 
 /**
@@ -289,6 +379,36 @@ const smokeHelpers = (totalMs: number): string => `
   (kill-emacs 0))
 `;
 
+/**
+ * Elisp helpers the framed checks need beyond the transcript's: any buffer's text,
+ * a bounded wait for a literal substring in one, the draft's emptiness, and a file.
+ */
+const framedHelpers = (totalMs: number): string => `
+(defun mlb-smoke-buffer-text (name)
+  (let ((buffer (get-buffer name)))
+    (if buffer
+        (with-current-buffer buffer
+          (buffer-substring-no-properties (point-min) (point-max)))
+      "")))
+
+(defun mlb-smoke-wait-text (name want)
+  (let ((deadline (+ (float-time) ${String(totalMs / 1000)})))
+    (while (and (not (string-match-p (regexp-quote want) (mlb-smoke-buffer-text name)))
+                (< (float-time) deadline))
+      (accept-process-output nil 0.05))
+    (when (string-match-p (regexp-quote want) (mlb-smoke-buffer-text name)) t)))
+
+(defun mlb-smoke-wait-draft-empty ()
+  (let ((deadline (+ (float-time) ${String(totalMs / 1000)})))
+    (while (and (not (string-empty-p (mlb-smoke-buffer-text malebolge-draft-buffer-name)))
+                (< (float-time) deadline))
+      (accept-process-output nil 0.05))
+    (string-empty-p (mlb-smoke-buffer-text malebolge-draft-buffer-name))))
+
+(defun mlb-smoke-write (text file)
+  (with-temp-file file (insert text)))
+`;
+
 /** Attach, submit a multiline draft while the answer streams, detach, and save the transcript. */
 const draftDuringStreamElisp = (outFile: string): string => `
 (malebolge-attach)
@@ -382,10 +502,126 @@ const attachEnv = (socketPath: string): Record<string, string> => ({
   ...(process.execArgv.length > 0 ? { NODE_OPTIONS: process.execArgv.join(" ") } : {}),
 });
 
-/** Run one batch Emacs session against `socketPath`, writing its transcript to `outFile`. */
-function emacsSession(socketPath: string, session: string): Child {
+/**
+ * 6: attach framed, submit a multiline draft while the answer streams, and save
+ * the transcript.  The daemon's own answer text is the only thing that may reach it.
+ */
+const framedStreamElisp = (outFile: string): string => `
+(malebolge-attach)
+(unless (mlb-smoke-wait ${STREAMING})
+  (mlb-smoke-fail "the framed answer never started streaming" ${JSON.stringify(outFile)}))
+(with-current-buffer (get-buffer malebolge-draft-buffer-name)
+  (goto-char (point-max))
+  (insert ${JSON.stringify(DRAFT)}))
+(malebolge-submit)
+(unless (mlb-smoke-wait ${ANSWER_DONE})
+  (mlb-smoke-fail "the framed answer never completed" ${JSON.stringify(outFile)}))
+(mlb-smoke-finish ${JSON.stringify(outFile)})
+`;
+
+/**
+ * 7: submit once, then hold the draft.  The checkpoint it writes right after the
+ * send is what releases the fake daemon's admission, so "still holding it" is a
+ * happens-before fact; only the matching admission may then empty the draft.
+ */
+const acknowledgedDraftElisp = (
+  outFile: string,
+  checkpointFile: string,
+  draftFile: string,
+): string => `
+${framedHelpers(OVERALL_MS / 8)}
+(malebolge-attach)
+(unless (mlb-smoke-wait (regexp-quote ${JSON.stringify(BEFORE)}))
+  (mlb-smoke-fail "the framed snapshot never arrived" ${JSON.stringify(outFile)}))
+(with-current-buffer (get-buffer malebolge-draft-buffer-name)
+  (goto-char (point-max))
+  (insert ${JSON.stringify(DRAFT)}))
+(malebolge-submit)
+(unless (equal (mlb-smoke-buffer-text malebolge-draft-buffer-name) ${JSON.stringify(DRAFT)})
+  (mlb-smoke-fail "the draft was cleared before any acknowledgement arrived"
+                  ${JSON.stringify(outFile)}))
+(mlb-smoke-write (mlb-smoke-buffer-text malebolge-draft-buffer-name)
+                 ${JSON.stringify(checkpointFile)})
+(unless (mlb-smoke-wait-draft-empty)
+  (mlb-smoke-write (mlb-smoke-buffer-text malebolge-draft-buffer-name)
+                   ${JSON.stringify(draftFile)})
+  (mlb-smoke-fail "the draft was never cleared after the matching admission"
+                  ${JSON.stringify(outFile)}))
+(mlb-smoke-write (mlb-smoke-buffer-text malebolge-draft-buffer-name)
+                 ${JSON.stringify(draftFile)})
+(mlb-smoke-finish ${JSON.stringify(outFile)})
+`;
+
+/**
+ * 8: the same submission, then the queue frame the daemon sends after it.  The
+ * queue buffer is saved whatever happened, so a view that never filled is
+ * reported with what it held rather than only as a timeout.
+ */
+const queueViewElisp = (outFile: string, checkpointFile: string, queueFile: string): string => `
+${framedHelpers(OVERALL_MS / 8)}
+(malebolge-attach)
+(unless (mlb-smoke-wait (regexp-quote ${JSON.stringify(BEFORE)}))
+  (mlb-smoke-fail "the framed snapshot never arrived" ${JSON.stringify(outFile)}))
+(with-current-buffer (get-buffer malebolge-draft-buffer-name)
+  (goto-char (point-max))
+  (insert ${JSON.stringify(DRAFT)}))
+(malebolge-submit)
+(unless (equal (mlb-smoke-buffer-text malebolge-draft-buffer-name) ${JSON.stringify(DRAFT)})
+  (mlb-smoke-fail "the draft was cleared before any acknowledgement arrived"
+                  ${JSON.stringify(outFile)}))
+(mlb-smoke-write (mlb-smoke-buffer-text malebolge-draft-buffer-name)
+                 ${JSON.stringify(checkpointFile)})
+(let ((filled (mlb-smoke-wait-text malebolge-queue-buffer-name "waits for a boundary")))
+  (mlb-smoke-write (mlb-smoke-buffer-text malebolge-queue-buffer-name)
+                   ${JSON.stringify(queueFile)})
+  (unless filled
+    (mlb-smoke-fail "the queue view never showed the steer row"
+                    ${JSON.stringify(outFile)})))
+(mlb-smoke-finish ${JSON.stringify(outFile)})
+`;
+
+/**
+ * 9: an attach whose executable is too old to know `--emacs-v1'.  The draft is
+ * written before attaching, so its survival is what the check reads afterwards.
+ */
+const startupSkewElisp = (outFile: string, draftFile: string): string => `
+${framedHelpers(OVERALL_MS / 8)}
+(with-current-buffer (get-buffer-create malebolge-draft-buffer-name)
+  (insert ${JSON.stringify(DRAFT)}))
+(malebolge-attach)
+(unless (mlb-smoke-wait-text malebolge-buffer-name "[status] ")
+  (mlb-smoke-fail "the startup failure was never reported in the transcript"
+                  ${JSON.stringify(outFile)}))
+(mlb-smoke-write (mlb-smoke-buffer-text malebolge-draft-buffer-name)
+                 ${JSON.stringify(draftFile)})
+(mlb-smoke-finish ${JSON.stringify(outFile)})
+`;
+
+/**
+ * A legacy executable: it does not know `--emacs-v1', so it refuses it the way the
+ * old binary did -- usage on stderr, exit 2, nothing on stdout -- and never opens a
+ * socket.  It records the argv it was handed, so the check also proves that this
+ * Emacs asks for the framed mode instead of falling back to the old one.
+ */
+const legacyExecutable = (argvFile: string): string => `#!/usr/bin/env node
+require("node:fs").appendFileSync(${JSON.stringify(argvFile)},
+  process.argv.slice(2).join(" ") + "\\n");
+process.stderr.write("usage: malebolge-attach [--list | --topics | --conversation N] [--emacs]\\n");
+process.exit(2);
+`;
+
+/**
+ * Run one batch Emacs session against `socketPath`, writing its transcript to `outFile`.
+ * `attachCommand` is the program and arguments Emacs launches: the real client unless a
+ * check points it at a fake executable.
+ */
+function emacsSession(
+  socketPath: string,
+  session: string,
+  attachCommand: readonly string[] = ["node", ATTACH],
+): Child {
   const elisp = `(progn
-(setq malebolge-attach-command (list "node" ${JSON.stringify(ATTACH)}))
+(setq malebolge-attach-command (list ${attachCommand.map((word) => JSON.stringify(word)).join(" ")}))
 ${smokeHelpers(OVERALL_MS / 4)}
 ${session})`;
   // The attach child inherits Emacs's environment, so the fake socket rides along.
@@ -422,6 +658,27 @@ const equal = (actual: unknown, wanted: unknown, what: string): void => {
 
 /** Count non-overlapping occurrences of `needle` in `text`. */
 const countOf = (text: string, needle: string): number => text.split(needle).length - 1;
+
+/** The one `input` frame the socket saw, or a failure naming what it saw instead. */
+const inputFrameOf = (received: Recorder<unknown>): JsonRecord => {
+  const inputs = framesOf(received.items, "input");
+  equal(inputs.length, 1, "input frames reaching the socket");
+  const [frame] = inputs;
+  if (!isRecord(frame)) {
+    throw new SmokeFailure(`the input frame is not a record: ${JSON.stringify(frame)}`);
+  }
+  return frame;
+};
+
+/** The request id that frame carried: the negotiated grammar's opaque id, or a failure. */
+const requestIdOf = (received: Recorder<unknown>): string => {
+  const frame = inputFrameOf(received);
+  const requestId = frame["requestId"];
+  if (typeof requestId !== "string") {
+    throw new SmokeFailure(`the input frame carries no requestId: ${JSON.stringify(frame)}`);
+  }
+  return requestId;
+};
 
 /** 1: a draft submitted during a streamed answer, over batch Emacs and the real attach. */
 async function checkDraftDuringStream(dir: string): Promise<void> {
@@ -641,6 +898,220 @@ async function checkNewInTopic(dir: string): Promise<void> {
   }
 }
 
+/**
+ * 6: an attach that launches the framed `--emacs-v1' mode shows the daemon's answer
+ * as transcript and nothing else.  The fake grants the capability the framed client
+ * asks for: a client that did not ask for it would receive no `text' records, and one
+ * not granted would stop before sending the draft, so the grant is part of the fixture.
+ */
+async function checkFramedTranscript(dir: string): Promise<void> {
+  const received = recorder<unknown>();
+  const fake = await fakeDaemon(
+    join(dir, "framed.sock"),
+    received,
+    { type: "attached", conversation: 1, capabilities: CAPABILITIES },
+    async (socket) => {
+      socket.write(encodeLine(snapshotOf([assistantEntry(BEFORE, "a-0")])));
+      socket.write(encodeLine({ type: "message_start", message: partial("") }));
+      socket.write(textDelta(AFTER_HEAD));
+      // The draft arrives mid-answer: the rest streams only once it is received.
+      await received.next(frameOf("input"));
+      socket.write(textDelta(AFTER_REST));
+      socket.write(encodeLine({ type: "message_end", entry: assistantEntry(AFTER, "a-answer") }));
+    },
+  );
+  const transcriptFile = join(dir, "framed.txt");
+  const emacs = emacsSession(fake.path, framedStreamElisp(transcriptFile));
+  try {
+    const code = await emacs.done;
+    const transcript = await readFile(transcriptFile, "utf8").catch(() => "");
+    equal(
+      code,
+      0,
+      `framed emacs exit (stderr: ${emacs.stderr()}; transcript: ${JSON.stringify(transcript)})`,
+    );
+    equal(
+      framesOf(received.items, "attach"),
+      [{ type: "attach", capabilities: CAPABILITIES }],
+      "the framed attach frame asks for the negotiated grant",
+    );
+    equal(inputFrameOf(received)["content"], DRAFT, "the draft the input frame carries");
+    equal(
+      countOf(transcript, AFTER),
+      1,
+      `the answer in the transcript, once: ${JSON.stringify(transcript)}`,
+    );
+    expect(
+      !transcript.includes('"type":"hello"'),
+      `no hello record leaks into the transcript: ${JSON.stringify(transcript)}`,
+    );
+    expect(
+      !transcript.includes('"type":"text"'),
+      `no text record leaks into the transcript: ${JSON.stringify(transcript)}`,
+    );
+  } finally {
+    emacs.kill();
+  }
+}
+
+/**
+ * 7: writing bytes to the subprocess is not an acknowledgement.  Emacs holds the
+ * draft after the send; the fake daemon sends the admission only once Emacs has
+ * written the draft it still holds to a checkpoint file, and that matching
+ * admission -- same request id -- is what empties the draft.  The id on the wire
+ * must be the negotiated one: 32 hex nonce, a period, 64 hex digest.
+ */
+async function checkAdmissionClearsDraft(dir: string): Promise<void> {
+  const received = recorder<unknown>();
+  const checkpointFile = join(dir, "ack-checkpoint.txt");
+  const fake = await fakeDaemon(
+    join(dir, "ack.sock"),
+    received,
+    { type: "attached", conversation: 1, capabilities: CAPABILITIES },
+    async (socket) => {
+      socket.write(encodeLine(snapshotOf([assistantEntry(BEFORE, "a-0")])));
+      await received.next(frameOf("input"));
+      await waitForFile(checkpointFile, OVERALL_MS / 8, "the draft Emacs kept after sending it");
+      socket.write(encodeLine(admissionOf(requestIdOf(received))));
+    },
+  );
+  const transcriptFile = join(dir, "ack.txt");
+  const draftFile = join(dir, "ack-draft.txt");
+  const emacs = emacsSession(
+    fake.path,
+    acknowledgedDraftElisp(transcriptFile, checkpointFile, draftFile),
+  );
+  try {
+    const code = await emacs.done;
+    const transcript = await readFile(transcriptFile, "utf8").catch(() => "");
+    const draft = await readFile(draftFile, "utf8").catch(() => "<no draft file>");
+    const kept = await readFile(checkpointFile, "utf8").catch(() => "<no checkpoint>");
+    equal(
+      code,
+      0,
+      `acknowledged emacs exit (stderr: ${emacs.stderr()}; draft: ${JSON.stringify(draft)}; transcript: ${JSON.stringify(transcript)})`,
+    );
+    equal(kept, DRAFT, "the draft Emacs still held after sending it");
+    const requestId = requestIdOf(received);
+    expect(REQUEST_ID.test(requestId), `the request id is the negotiated grammar: ${requestId}`);
+    equal(draft, "", "the draft after the matching admission");
+    expect(
+      !transcript.includes('"type":"admission"'),
+      `the admission is a control record, not transcript: ${JSON.stringify(transcript)}`,
+    );
+  } finally {
+    emacs.kill();
+  }
+}
+
+/**
+ * 8: the queue is its own view.  After the admission the fake sends one complete
+ * queue replacement, a human steer and a follow-up; `*malebolge-queue*' must list
+ * both ids, show the steer as waiting for a boundary, and carry the row's control
+ * as the escape the daemon sent rather than as a raw control character.
+ */
+async function checkQueueView(dir: string): Promise<void> {
+  const received = recorder<unknown>();
+  const checkpointFile = join(dir, "queue-checkpoint.txt");
+  const fake = await fakeDaemon(
+    join(dir, "queue.sock"),
+    received,
+    { type: "attached", conversation: 1, capabilities: CAPABILITIES },
+    async (socket) => {
+      socket.write(encodeLine(snapshotOf([assistantEntry(BEFORE, "a-0")])));
+      await received.next(frameOf("input"));
+      await waitForFile(checkpointFile, OVERALL_MS / 8, "the draft Emacs kept after sending it");
+      socket.write(encodeLine(admissionOf(requestIdOf(received))));
+      socket.write(encodeLine(queueOf()));
+    },
+  );
+  const transcriptFile = join(dir, "queue.txt");
+  const queueFile = join(dir, "queue-view.txt");
+  const emacs = emacsSession(fake.path, queueViewElisp(transcriptFile, checkpointFile, queueFile));
+  try {
+    const code = await emacs.done;
+    const transcript = await readFile(transcriptFile, "utf8").catch(() => "");
+    const queue = await readFile(queueFile, "utf8").catch(() => "<no queue file>");
+    equal(
+      code,
+      0,
+      `queue-view emacs exit (stderr: ${emacs.stderr()}; queue: ${JSON.stringify(queue)}; transcript: ${JSON.stringify(transcript)})`,
+    );
+    expect(
+      queue.includes(String(STEER_SUBMISSION)),
+      `the queue view lists the steer's submission id: ${JSON.stringify(queue)}`,
+    );
+    expect(
+      queue.includes(String(FOLLOW_SUBMISSION)),
+      `the queue view lists the follow-up's submission id: ${JSON.stringify(queue)}`,
+    );
+    expect(
+      queue.includes("steer (waits for a boundary)"),
+      `the steer row says it waits for a boundary: ${JSON.stringify(queue)}`,
+    );
+    expect(
+      queue.includes(FOLLOW_TEXT),
+      `the follow-up row shows its preview: ${JSON.stringify(queue)}`,
+    );
+    expect(
+      queue.includes(STEER_TEXT),
+      `the steer row shows the escaped control as sent: ${JSON.stringify(queue)}`,
+    );
+    expect(
+      !/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(queue),
+      `no raw control character reaches the queue view: ${JSON.stringify(queue)}`,
+    );
+    expect(
+      !queue.includes('"type":"queue"') && !transcript.includes('"type":"queue"'),
+      `the queue is a control record, not transcript: ${JSON.stringify(queue)}`,
+    );
+  } finally {
+    emacs.kill();
+  }
+}
+
+/**
+ * 9: the other direction of version skew.  Emacs launches a legacy executable that
+ * does not know `--emacs-v1': it prints usage on stderr, exits 2 and never opens a
+ * socket.  The transcript must say the framed protocol did not start -- a `[status]'
+ * line, not silence and not legacy text parsed as records -- and the draft survives.
+ */
+async function checkExecutableSkew(dir: string): Promise<void> {
+  const argvFile = join(dir, "legacy-argv.txt");
+  const executable = join(dir, "legacy-attach.cjs");
+  await writeFile(executable, legacyExecutable(argvFile), "utf8");
+  const transcriptFile = join(dir, "skew.txt");
+  const draftFile = join(dir, "skew-draft.txt");
+  const emacs = emacsSession(join(dir, "skew.sock"), startupSkewElisp(transcriptFile, draftFile), [
+    "node",
+    executable,
+  ]);
+  try {
+    const code = await emacs.done;
+    const transcript = await readFile(transcriptFile, "utf8").catch(() => "");
+    const draft = await readFile(draftFile, "utf8").catch(() => "<no draft file>");
+    const argv = await readFile(argvFile, "utf8").catch(() => "<never ran>");
+    equal(
+      code,
+      0,
+      `skew emacs exit (stderr: ${emacs.stderr()}; argv: ${JSON.stringify(argv)}; transcript: ${JSON.stringify(transcript)})`,
+    );
+    expect(
+      argv.trim().split(/\s+/).includes("--emacs-v1"),
+      `Emacs asked the executable for the framed mode: ${JSON.stringify(argv)}`,
+    );
+    expect(
+      transcript
+        .split("\n")
+        .some((line) => line.startsWith("[status] ") && STARTUP_FAILURE.test(line)),
+      `the transcript reports the startup failure: ${JSON.stringify(transcript)}`,
+    );
+    equal(draft, DRAFT, "the draft preserved across the failed startup");
+  } finally {
+    emacs.kill();
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Entry point.
 // ---------------------------------------------------------------------------
@@ -656,6 +1127,10 @@ async function run(): Promise<void> {
       ["terminal attach line commands", checkTerminal],
       ["prefix-argument attach sends the chosen target", checkTargetedAttach],
       ["new in a topic sends --topic and --new", checkNewInTopic],
+      ["framed attach shows the answer, not its records", checkFramedTranscript],
+      ["the draft clears only on the matching admission", checkAdmissionClearsDraft],
+      ["a queue frame fills the queue view", checkQueueView],
+      ["an executable without --emacs-v1 is reported", checkExecutableSkew],
     ];
     for (const [name, check] of checks) {
       await within(check(dir), OVERALL_MS, name);
@@ -668,7 +1143,9 @@ async function run(): Promise<void> {
 }
 
 try {
-  await within(run(), OVERALL_MS + 2_000, "the smoke check");
+  // Nine checks, each Emacs session bounded on its own: the whole run needs
+  // room for all of them, not just one.
+  await within(run(), OVERALL_MS * 6, "the smoke check");
   for (const server of servers) {
     await server.close().catch(() => undefined);
   }
