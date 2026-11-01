@@ -629,3 +629,80 @@ Gates, seat-run and serial after the fix:
   (`entry-kinds.ts`) that is nonetheless root-tier and imports nothing; no
   allowlist entry is needed because root modules are admitted by tier, but audit
   should confirm §4.1 reads it that way.
+
+### PHASE-06 half A landed (transport only)
+
+Operator split PHASE-06 into two charters: **half A** is the negotiated Emacs
+transport, **half B** (topic-first completion, `--set-topic` create/edit,
+`C-c C-c` steer / `C-c C-f` follow-up, per-mode headers, host-context selection
+and its dynamic header) is not started. Half A therefore cannot complete
+PHASE-06: EX-1 and the key-binding half of EX-2 are untouched. Status stays
+`in_progress`.
+
+Committed as `0c56fdd` (client) and `32578a6` (tests):
+
+- `emacs/malebolge.el` launches `malebolge-attach --emacs-v1`. Until the bounded
+  `hello` record validates, all output is buffered as startup diagnostics and
+  never shown or parsed; a missing/invalid hello, a usage-printing legacy
+  executable, an over-limit startup stream or `malebolge-startup-timeout`
+  expiry stops the process, shows the diagnostics behind an explicit
+  "did not start the framed protocol" message and keeps the draft. After hello
+  the process filter frames lines into `text` (through `comint-output-filter`,
+  unchanged), `queue` (replacement of `*malebolge-queue*`), `admission` and
+  `settlement` (submission tracking). Records are bounded at 131073 bytes; an
+  invalid or over-limit record, and an incomplete final record at EOF, stop the
+  attachment, mark the queue unavailable and every unresolved tracked
+  submission `unknown`, and retain their recoverable copies.
+- Request identity: `malebolge--request-id` is a 32-hex nonce, `.`, and
+  `secure-hash 'sha256` over `SL013/1` plus the three length-prefixed fields,
+  with mode normalised to `followUp` and context `absent` — the exact encoding
+  PHASE-02 pinned. Half A sends no `mode`/`hostContext`; half B must hash its
+  new fields through the same helper or the daemon will refuse the digest.
+- Tracked submissions bind profile, conversation id, request id, digest tuple
+  and the exact snapshot. The draft is kept at send time and cleared only by a
+  matching `queued`/`placed`/`done` acknowledgement while it still equals the
+  snapshot; a changed draft keeps every character and reports the earlier
+  admission; refused/unanswered/unknown keep everything, say whether it was
+  placed, and never resubmit. An identical resend reuses its request id; a
+  changed payload mints a fresh one; a resend whose binding is another profile
+  or conversation, or is unconfirmed after a reattachment, is refused with the
+  text kept. `M-x malebolge-recover` puts a retained copy back in the draft
+  without sending it.
+- Queue view: one `revision` per attachment, reset on begin; stale revisions and
+  records for another `(profile . conversation)` are ignored; `state:
+  "unavailable"` renders as `Queue unavailable`, never as an empty queue; the
+  buffer is replaced on each newer record and cleared on reattach, failure and
+  detach; a disappearing row is never described as delivered or cancelled, and
+  a steer row reads `steer (waits for a boundary)`. Controls are escaped
+  (`\n`, `\t`, `\xNN`), envelopes are shown as data, and the per-row
+  `[text truncated]` and list truncation notice are displayed.
+
+**Not executed.** This jail has no `emacs`, so `just ert` and `just smoke`
+cannot run and neither VT-1 nor VT-2 is claimed. Both test files were authored
+against the contracts above and checked only for Lisp structure (balanced
+parens/brackets per top-level form with strings, comments and `?c` literals
+stripped; throwaway `/tmp` script, never committed). `test/malebolge-ert.el`
+gains 23 deftests and updates the three submit deftests to the retention
+contract, the argv expectations to `--emacs-v1`, and the `with-session` fixture
+to deliver the hello record. Exact host commands and the assertions they must
+prove are in `.doctrine/state/slice/013/phases/phase-06.md`.
+
+Runnable gates, seat-run, serial: `biome format .` 0 errors (6 pre-existing
+broken-symlink warnings); `npx eslint . --max-warnings 0` clean after the smoke
+worker's additions landed; `npx tsc --noEmit` exit 0; `npx vitest run` 4638
+passed / 8 failed, exactly the known jail baseline (1 `test/room-behind.test.ts`
++ 7 `test/runner/project-context-probe.test.ts` fake-git timeouts).
+
+- PHASE-06 (half A) — decided: keep the queue and the tracked submissions in
+  attachment state, so both die with the attachment; that matches the design's
+  "in-memory only, not durable draft storage" limitation instead of implying
+  durability the client cannot provide.
+- PHASE-06 (half A) — decided: no new key bindings. Resend is re-submitting
+  identical text, recovery is `M-x malebolge-recover`, and the queue is
+  `M-x malebolge-queue`; keys and headers belong to half B.
+- PHASE-06 (half A) — decided: refuse a second submission only while an earlier
+  one awaits its first acknowledgement, so "one pending operator submission from
+  that draft" does not block the next message after a queued/placed outcome.
+- PHASE-06 (half A) — escalated to the record: no Emacs exists in this jail, so
+  the phase cannot be completed here; a host `just ert` and `just smoke` are the
+  outstanding evidence.
