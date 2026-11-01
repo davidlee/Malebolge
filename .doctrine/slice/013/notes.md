@@ -266,3 +266,69 @@ not visible here.
 
 - PHASE-02 — decided: treat the recipe-level commands as the gate in this jail
   and record `nix`/`emacs` absence as an environment limitation, not a pass.
+
+### PHASE-02 landed
+
+Landed at `daeaa73` (`feat(sl-013): negotiate sl013-v1 and bind operator input
+to its payload`). The inherited partial diff was adopted rather than reset; the
+three gaps the checkpoint named are closed, plus the phase's own lint and format
+debt. Working tree after the commit holds only the pre-existing foreign paths
+(`.codex/config.toml`, `test/malebolge-mail-ert.el`, untracked IDE-011/012,
+ISS-009, `mem_01a1917e…`, `.doctrine/slice/013/research/`).
+
+Gates, in this jail, run serially and by the seat:
+
+- `biome format .` → exit 0, 0 errors. The 6 warnings are pre-existing broken
+  symlinks (`.quotient/forms/{read,write}`, `.quotient/result-*`,
+  `.doctrine/state/slice/012/scratch/sym/...`), not this slice's files.
+- `npx eslint . --max-warnings 0` → clean, 0 errors, after clearing 17.
+- `npx tsc --noEmit` → exit 0.
+- `npx vitest run` (targeted trio) → 468 passed, 0 failed.
+- `npx vitest run` (full suite) → 4544 passed, 8 failed, 119 files. The 8 are
+  pre-existing jail-only failures: `test/room-behind.test.ts` (6 fake-git
+  timeout cases) and `test/runner/project-context-probe.test.ts` (2). Proven
+  pre-existing by running the same two files from a pristine `git archive HEAD`
+  export in this jail: identical 8 failures, 28 passed. Host baseline for the
+  same suite was 4463/4463 with 97.31% lines (PHASE-01 preflight), so these are
+  environment effects, not regressions. Nothing was disabled to obtain either.
+- Coverage threshold (`lines >= 85`, DEC-053) is **not evaluable in this jail**:
+  vitest emits no coverage table while the suite exits non-zero, and the eight
+  failures above are out of this slice's scope. Recorded as unrun, not passed.
+- `just ert` and `just smoke` need `emacs`, absent here: host-only, unrun.
+  PHASE-02 does not claim them; PHASE-06 and PHASE-07 will need a host run.
+
+Verification map: VT-1 `test/protocol.test.ts` (grant parsing, malformed and
+absent grants, three-way context, 4096-byte bound, canonical digest vectors);
+VT-2 `test/attach-invocation.test.ts` (option exclusivity, bounded hello,
+exact-grant refusal for a wider/empty/string/unasked grant, capability wait,
+typed `text` records, stderr diagnostics, legacy `--emacs` bytes preserved,
+skew guidance); VT-3 `test/daemon.test.ts` (root and non-root grant, withheld
+frames to unnegotiated peers, id-less refusal, opaque legacy id refusal under a
+grant, digest mismatch, refusal before submission).
+
+Implementation notes worth keeping: the daemon asks identity only on the
+operator-input path in `act`, so its own `orient` text — never a client frame —
+still submits; the client's framing happens at the attach stdout write
+boundary, not in the renderer, so `--emacs` text stays byte-identical and
+notices rendered for stderr remain human text.
+
+Run accounting: one native pi sub-orchestrator charter
+(`b42e06df-9287-4f03-8989-f6c53ea9d381`, deepseek-flash) hit the 30-minute tool
+timeout at $0.0863 after landing all five work items and re-running the gates,
+but before committing or transitioning. Its three nested writer passes
+(`SL013-P02-A` daemon id gate + exact grant, `SL013-P02-B` typed framing +
+stdout audit, `SL013-P02-C` hygiene) completed; its own reviewer was aborted by
+the timeout. The seat then re-ran every gate above independently, reviewed the
+security-relevant diff (no test weakened — the only test deletion was an unused
+import), confirmed the baseline by fresh export, committed, and transitioned.
+
+- PHASE-02 — decided: keep the identity check on the operator-input path rather
+  than inside `submitInput`, so the daemon's own orientation submission needs no
+  client id.
+- PHASE-02 — decided: frame at the stdout write boundary (`writeText`) instead
+  of inside the renderer; `queue`, `admission` and `settlement` records belong
+  to PHASE-05 and were not built.
+- PHASE-02 — decided: treat the eight fake-git failures as a jail baseline after
+  reproducing them from `git archive HEAD`; do not weaken or skip the tests.
+- PHASE-02 — deferred: the DEC-053 coverage threshold cannot be evaluated while
+  the suite fails on out-of-scope jail artifacts; record as unrun for audit.
