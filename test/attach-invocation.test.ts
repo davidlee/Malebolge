@@ -1190,7 +1190,10 @@ describe("the guide against the grammar", () => {
     const examples = examplesIn(HELP);
     expect(examples.length).toBeGreaterThan(5);
     for (const args of examples) {
-      expect(() => attachInvocationOf(args), `the guide's example: ${args.join(" ")}`).not.toThrow();
+      expect(
+        () => attachInvocationOf(args),
+        `the guide's example: ${args.join(" ")}`,
+      ).not.toThrow();
     }
   });
 
