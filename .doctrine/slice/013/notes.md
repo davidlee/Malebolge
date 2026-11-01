@@ -133,3 +133,18 @@ Preflight baseline at HEAD a2cdbad:
   sub-orchestrator reference in Codex user-land; use Terra per user direction.
 - Preflight — escalated: approve rebuilt read/write forms adding util-linux
   for flock, as required by the super-orchestrator skill's form gate.
+
+### Host baseline clarification
+
+A serial `nix develop -c just test` outside the Codex filesystem sandbox passed
+all 4463 tests (119 files), with statements 97.27%, branches 93.5%, functions
+98.64%, lines 97.31%. Log:
+`.doctrine/state/sl013-preflight-host/test-unsandboxed.log`. Thus the three
+failures above are Codex sandbox effects, not host baseline failures. Use
+escalated host checks when these synthetic /tmp/.git effects recur; never
+weaken the tests. The separate 34 mail ERT failures remain baseline failures.
+
+Both proposed forms built successfully via `nix develop -c just quotient-forms`
+and their project symlinks now point at the rebuilt store outputs. No
+`quotient allow` approval has been recorded and no implementation charter has
+started. Explicit operator approval was requested for this form expansion.
