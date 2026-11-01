@@ -32,23 +32,37 @@ Doctrine records and the config fix are uncommitted. No project gate was run.
 
 ## Harvest
 <!-- single-copy: updated in place each harvest; ids only, never restated content -->
-fresh-as-of: 2026-11-01 · PHASE-04 · 045a905
+fresh-as-of: 2026-11-01 · PHASE-06 in_progress (half A host-verified) · b6823b7
 
 ### Produced
 
-- SL-013 — topic-first Emacs and CLI help design; PHASE-01–04 landed
-  (`6f561af`, `daeaa73`, `da67de5`, `bdba731`, `045a905`).
+- SL-013 — topic-first Emacs and CLI help design. PHASE-01–05 landed and
+  verified (`6f561af`, `daeaa73`, `da67de5`, `bdba731`, `045a905`, `875bc66`,
+  `bb85815`, `d339773`); PHASE-06 half A landed and host-verified
+  (`0c56fdd`…`7eb5258`, repairs `9518f0a`, `e8ff468`, `a45c634`, `ce03c2c`).
 - IDE-011 — human-readable conversation labels.
 - IDE-012 — pi-durable capability audit.
+- `src/entry-kinds.ts` — the entry-kind vocabulary in one root module, so no
+  root module reads a tier's private spelling (SL-027 §4.1).
 
 ### Learned
 
 - DEC-118 — operator direction for room workflows and host context.
+- SL-013 PHASE-02..05 landing notes — the jail's gate set, its coverage and
+  emacs limits, and the eight pre-existing jail-only fake-git failures.
+- SL-013 PHASE-06 half A notes — the seven defects only a host run could find,
+  and the two static Lisp checks worth running before any host ERT.
 
 ### Open
 
 - QUE-001 — correct host-context note admission and ordering.
 - ISS-008 — daemon jail and mail isolation audit.
+- Audit-stage risks recorded per phase: cross-conversation request-id reuse
+  untested (PHASE-04); no operator-facing warning that a host-context note is
+  not atomic with its message, owed to PHASE-06/07 docs; `entry-kinds.ts`
+  should be confirmed against SL-027 §4.1 (PHASE-05); `slice conformance` reads
+  the DEC-022 record amendments and `notes.md` as undeclared slice paths, which
+  is a selector question for reconcile, not a phase defect.
 
 ## Further review after RV-032
 
@@ -863,3 +877,10 @@ Emacs change still owes a host run.
   `7eb5258` corrections directly rather than chartering; each was localised by
   reading the failing assertion, and a 20-minute charter to change four lines is
   worse for the tree than the edit.
+
+### PHASE-06 half A verified at the tip
+
+Operator re-ran `just ert` at `b6823b7`: 172 tests, 138 as expected, 34
+unexpected — all `(mail)`. So the diagnostics escaping change in `ce03c2c` cost
+nothing, and half A is verified green at the current tip: ERT 138/172 non-mail
+clean, `just smoke` nine-for-nine at `7eb5258`. Half B is not started.
