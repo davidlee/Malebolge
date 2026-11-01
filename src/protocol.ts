@@ -20,13 +20,25 @@
 // store and socket, so a client that persists one must persist the profile
 // with it.
 
+import { createHash } from "node:crypto";
 import type { Profile } from "./config.ts";
 import { optionalString, parseObject, withOptional } from "./fields.ts";
 import type { JsonRecord } from "./json.ts";
 import { messageOf } from "./message-of.ts";
 
+/** How an input is delivered: a steer waits for a boundary, a follow-up waits its turn. */
+export type DeliveryMode = "steer" | "followUp";
+
 export type ClientMessage =
-  | { type: "input"; content: string; requestId?: string }
+  | {
+      type: "input";
+      content: string;
+      requestId?: string;
+      /** Absent is a legacy sender: it means `followUp` when hashed (design sec-6). */
+      mode?: DeliveryMode;
+      /** Absent means this sender supplies no context; `null` explicitly clears it. */
+      hostContext?: string | null;
+    }
   | { type: "abort" }
   | { type: "compact"; instructions?: string }
   | { type: "orient" };
@@ -48,9 +60,24 @@ export type AttachTarget<T = string> =
   | { kind: "new"; cwd?: string }
   | { kind: "topic"; name: T; new: boolean; cwd?: string };
 
+/**
+ * The one capability this build negotiates: a new attach client requests it in
+ * its first frame and enables nothing until the daemon grants it for that
+ * connection. It is a version marker, not a list of features (design
+ * sec-compatibility).
+ */
+export const SL013_V1 = "sl013-v1";
+
+export type Sl013Capability = typeof SL013_V1;
+
 export interface AttachMessage {
   type: "attach";
   target: AttachTarget;
+  /**
+   * The grant the client asks for; absent on every legacy client, which never
+   * negotiates and keeps its existing wire shapes.
+   */
+  capabilities?: readonly Sl013Capability[];
 }
 
 /** The daemon's reply to a successful attach: which conversation this is, and its summary when indexed. */
@@ -58,6 +85,8 @@ export interface AttachedMessage {
   type: "attached";
   conversation: number;
   summary?: ConversationSummary;
+  /** The grant, present only on a connection that asked for it and holds it (design sec-compatibility). */
+  capabilities?: readonly Sl013Capability[];
 }
 
 /** What a `list` frame asks for: everything, one topic's ids, the topics themselves, or the catalogue's refs. */
@@ -158,7 +187,14 @@ function unknownKey(message: JsonRecord, allowed: readonly string[]): string | u
 }
 
 /** Strict, so a field this daemon does not know fails rather than attaches root. */
-const ATTACH_KEYS: readonly string[] = ["type", "conversation", "new", "cwd", "topic"];
+const ATTACH_KEYS: readonly string[] = [
+  "type",
+  "conversation",
+  "new",
+  "cwd",
+  "topic",
+  "capabilities",
+];
 
 /** Strict too: `{"type":"list","page":2}` is a refusal, not root's transcript. */
 const LIST_KEYS: readonly string[] = ["type", "topic", "topics", "models"];
@@ -266,6 +302,22 @@ function topicTarget(message: JsonRecord, topic: unknown): AttachTarget {
     new: fresh === true,
     ...(cwd === undefined ? {} : { cwd }),
   };
+}
+
+/**
+ * The grant an `attach` frame asks for: absent on a legacy client, otherwise the
+ * one capability this build speaks and nothing else. The exact spelling is the
+ * contract, so an unknown or malformed request is a refusal, never root.
+ */
+function capabilitiesOf(message: JsonRecord): readonly Sl013Capability[] | undefined {
+  const value = message["capabilities"];
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!Array.isArray(value) || value.length !== 1 || value[0] !== SL013_V1) {
+    attachRefused(`capabilities must be exactly ["${SL013_V1}"]`);
+  }
+  return [SL013_V1];
 }
 
 /** The target an `attach` frame names; every refusal is a `FrameRefused`. */
@@ -391,8 +443,14 @@ export type FirstLineFrame = AttachMessage | ListMessage | TopicMessage;
  */
 export function parseFirstLineFrame(message: JsonRecord): FirstLineFrame | undefined {
   switch (message["type"]) {
-    case "attach":
-      return { type: "attach", target: attachTarget(message) };
+    case "attach": {
+      const target = attachTarget(message);
+      const capabilities = capabilitiesOf(message);
+      // Built key by key, so a legacy attach frame stays byte-identical on the wire.
+      return capabilities === undefined
+        ? { type: "attach", target }
+        : { type: "attach", target, capabilities };
+    }
     case "list":
       return listFrame(message);
     case "topic":
@@ -415,16 +473,59 @@ export function parseClientMessage(line: string): ClientMessage {
   return clientMessage(parseObject(line));
 }
 
+/** The most UTF-8 bytes a host context path may carry (design sec-input-context). */
+export const HOST_CONTEXT_BYTES = 4096;
+
+/** The delivery mode a negotiated input names: exactly `steer` or `followUp`. */
+function deliveryModeOf(message: JsonRecord): DeliveryMode | undefined {
+  const value = message["mode"];
+  if (value === undefined) {
+    return undefined;
+  }
+  if (value === "steer" || value === "followUp") {
+    return value;
+  }
+  throw new Error('input mode must be "steer" or "followUp"');
+}
+
+/**
+ * The three-way host context: absent (no update), JSON `null` (explicit clear), or
+ * a path. A path is data of bounded size, never expanded, and keeps its controls.
+ */
+function hostContextOf(message: JsonRecord): string | null | undefined {
+  const value = message["hostContext"];
+  if (value === undefined || value === null) {
+    return value;
+  }
+  if (typeof value !== "string") {
+    throw new Error("input hostContext must be null or a string");
+  }
+  if (Buffer.byteLength(value, "utf8") > HOST_CONTEXT_BYTES) {
+    throw new Error(`input hostContext must be at most ${String(HOST_CONTEXT_BYTES)} UTF-8 bytes`);
+  }
+  return value;
+}
+
 function inputMessage(message: JsonRecord): ClientMessage {
   const content = message["content"];
   if (typeof content !== "string") {
     throw new Error("input needs string content");
   }
-  return withOptional(
-    { type: "input", content },
-    "requestId",
-    optionalString(message, "requestId"),
-  );
+  const requestId = optionalString(message, "requestId");
+  const mode = deliveryModeOf(message);
+  const hostContext = hostContextOf(message);
+  // Built key by key, so a field the client left out stays absent for the digest.
+  const input: Extract<ClientMessage, { type: "input" }> = { type: "input", content };
+  if (requestId !== undefined) {
+    input.requestId = requestId;
+  }
+  if (mode !== undefined) {
+    input.mode = mode;
+  }
+  if (hostContext !== undefined) {
+    input.hostContext = hostContext;
+  }
+  return input;
 }
 
 /** A message a bound connection acts on, from a line already parsed as an object. */
@@ -446,4 +547,90 @@ function clientMessage(message: JsonRecord): ClientMessage {
     default:
       throw new Error(`unknown message type ${JSON.stringify(type)}`);
   }
+}
+
+// ---------------------------------------------------------------------------
+// The negotiated request identity (design sec-input-context): a nonce and the
+// SHA-256 digest of a canonical encoding of the exact content, normalized mode
+// and three-way context. The id binds a submission to its payload, so a reused
+// id with a different payload is a refusal rather than a silent resend.
+// ---------------------------------------------------------------------------
+
+/** What a negotiated id binds: the exact payload pi-durable would receive. */
+export interface InputIdentity {
+  content: string;
+  /** Absent is normalized to `followUp` before hashing, as a legacy sender means. */
+  mode?: DeliveryMode | undefined;
+  /** Absent, explicit `null` (clear) and a path hash to three distinct contexts. */
+  hostContext?: string | null | undefined;
+}
+
+/** The digest version prefix: the first bytes of every digest input. */
+const CANONICAL_VERSION = "SL013/1\n";
+
+/** One digest field: its UTF-8 byte length in ASCII decimal, a colon, then the bytes. */
+function canonicalField(bytes: Buffer): Buffer {
+  return Buffer.concat([Buffer.from(`${String(bytes.byteLength)}:`, "ascii"), bytes]);
+}
+
+/** The context field: `A` absent, `N` null, `S` then the path for a string. */
+function canonicalContext(hostContext: string | null | undefined): Buffer {
+  if (hostContext === undefined) {
+    return Buffer.from("A", "ascii");
+  }
+  if (hostContext === null) {
+    return Buffer.from("N", "ascii");
+  }
+  return Buffer.concat([Buffer.from("S", "ascii"), Buffer.from(hostContext, "utf8")]);
+}
+
+/** The exact bytes the id hashes: `SL013/1\n`, then content, mode and context fields. */
+export function canonicalInput(input: InputIdentity): Buffer {
+  const mode = input.mode ?? "followUp";
+  return Buffer.concat([
+    Buffer.from(CANONICAL_VERSION, "utf8"),
+    canonicalField(Buffer.from(input.content, "utf8")),
+    canonicalField(Buffer.from(mode, "utf8")),
+    canonicalField(canonicalContext(input.hostContext)),
+  ]);
+}
+
+/** A nonce: 128 random bits in lowercase hexadecimal, 32 ASCII bytes. */
+const NONCE_RULE = /^[0-9a-f]{32}$/;
+
+/** The whole id: the nonce, a period, and the 64 lowercase hexadecimal digest digits. */
+const REQUEST_ID_RULE = /^[0-9a-f]{32}\.[0-9a-f]{64}$/;
+
+/** The canonical digest of `input`, as the id's second half spells it. */
+function digestOf(input: InputIdentity): string {
+  return createHash("sha256").update(canonicalInput(input)).digest("hex");
+}
+
+/**
+ * The negotiated request id: an opaque 128-bit `nonce`, a period, and the SHA-256
+ * digest of `input`'s canonical encoding. Stable only for the identical payload.
+ */
+export function requestIdOf(nonce: string, input: InputIdentity): string {
+  if (!NONCE_RULE.test(nonce)) {
+    throw new Error("requestId nonce must be 32 lowercase hexadecimal digits");
+  }
+  return `${nonce}.${digestOf(input)}`;
+}
+
+/**
+ * `requestId` when it is the canonical id of exactly `input`; a refusal naming
+ * the grammar or the mismatch otherwise. Self-contained: it holds no receipt
+ * map, so the check is the same on a fresh process after a restart.
+ */
+export function requestIdVerified(requestId: string, input: InputIdentity): string {
+  if (!REQUEST_ID_RULE.test(requestId)) {
+    throw new Error(
+      "requestId must be 32 lowercase hexadecimal nonce digits, a period, " +
+        "and 64 lowercase hexadecimal SL013/1 digest digits",
+    );
+  }
+  if (requestId.slice(-64) !== digestOf(input)) {
+    throw new Error("requestId is not the SL013/1 digest of this content, mode and hostContext");
+  }
+  return requestId;
 }

@@ -1,10 +1,12 @@
 // The command line as parsed: what each flag combination asks for, and what is
 // refused before any socket is opened (SL-003 EX-2's table, EX-6's split).
 
+import { spawn } from "node:child_process";
 import { mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { PassThrough, type Writable } from "node:stream";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { attach, NotAttachedError } from "../src/attach.ts";
 import {
   attachInvocationOf,
   attachTargetOf,
@@ -13,10 +15,11 @@ import {
   type ResolvedInvocation,
   UsageError,
 } from "../src/attach-invocation.ts";
+import { isRecord, type JsonRecord } from "../src/json.ts";
 import { messageOf } from "../src/message-of.ts";
 import { encodeLine } from "../src/ndjson.ts";
 import type { AttachTarget, TopicsMessage } from "../src/protocol.ts";
-import { requestFrameOf } from "../src/request.ts";
+import { requestFrameOf, skewHint, skewOf } from "../src/request.ts";
 import {
   collect,
   fakeDaemon,
@@ -564,5 +567,538 @@ describe("resolveHere: the lookup's wait", () => {
     await new Promise((resolve) => setTimeout(resolve, 1_500));
     await answering(topicsReply("host", [{ name: "work", cwd: "/repo" }]), path);
     expect(await resolving).toMatchObject({ target: { kind: "topic", name: "work" } });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SL-013 PHASE-02 (VT-2): the new Emacs output mode, its executable hello and
+// capability negotiation. The executable is the public seam here: `--emacs-v1`
+// must be a distinct parser mode, print one bounded hello JSON line before any
+// socket is resolved, carry `capabilities:["sl013-v1"]` in its first attach
+// frame, and fail closed against an old daemon or a non-granting one.
+// ---------------------------------------------------------------------------
+
+const CAPABILITY = "sl013-v1";
+const ATTACH_MAIN = new URL("../src/attach-main.ts", import.meta.url).pathname;
+const V1_FRAMES = {
+  target: { kind: "root" },
+  inputMode: "frames",
+  presentation: "emacs-v1",
+} as const;
+
+describe("attachInvocationOf: --emacs-v1", () => {
+  it.each<[string[], unknown]>([
+    [["--emacs-v1"], V1_FRAMES],
+    [["--emacs-v1", "--conversation", "3"], { ...V1_FRAMES, target: { kind: "existing", id: 3 } }],
+    [["--emacs-v1", "--new", "--cwd", "/x"], { ...V1_FRAMES, target: { kind: "new", cwd: "/x" } }],
+    [
+      ["--emacs-v1", "--topic", "work"],
+      { ...V1_FRAMES, target: { kind: "topic", name: "work", new: false } },
+    ],
+  ])("%j parses as the negotiated Emacs mode", (args, invocation) => {
+    expect(attachInvocationOf(args)).toEqual(invocation);
+  });
+
+  it("is distinct from the legacy --emacs mode", () => {
+    expect(attachInvocationOf(["--emacs-v1"])).toMatchObject({
+      inputMode: "frames",
+      presentation: "emacs-v1",
+    });
+    expect(attachInvocationOf(["--emacs"])).toMatchObject({ presentation: "emacs" });
+  });
+
+  it.each<string[][]>([
+    [["--emacs-v1", "--emacs"]],
+    [["--emacs", "--emacs-v1"]],
+    [["--emacs-v1", "--list"]],
+    [["--list", "--emacs-v1"]],
+    [["--emacs-v1", "--topics"]],
+    [["--emacs-v1", "--models"]],
+    [["--emacs-v1", "--set-topic", "work"]],
+  ])("%j is a usage error: the two output modes are exclusive", (args) => {
+    expect(() => attachInvocationOf(args)).toThrow(UsageError);
+  });
+});
+
+interface AttachRun {
+  stdout: () => string;
+  stderr: () => string;
+  exited: () => boolean;
+  exit: Promise<number | null>;
+  kill: () => Promise<void>;
+}
+
+/** The attach executable on `path`, with `args`; stdin is closed when `stdinText` is given. */
+function startAttach(path: string, args: string[], stdinText?: string): AttachRun {
+  const child = spawn(process.execPath, [ATTACH_MAIN, ...args], {
+    env: {
+      ...process.env,
+      MALEBOLGE_SOCKET: path,
+      ...(process.execArgv.length > 0 ? { NODE_OPTIONS: process.execArgv.join(" ") } : {}),
+    },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let out = "";
+  let err = "";
+  let exited = false;
+  const exit = new Promise<number | null>((resolve) => {
+    child.on("close", (code) => {
+      exited = true;
+      resolve(code ?? null);
+    });
+  });
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  child.stdout.on("data", (chunk: string) => {
+    out += chunk;
+  });
+  child.stderr.on("data", (chunk: string) => {
+    err += chunk;
+  });
+  child.stdin.on("error", () => undefined);
+  if (stdinText !== undefined) {
+    child.stdin.end(stdinText);
+  }
+  return {
+    stdout: () => out,
+    stderr: () => err,
+    exited: () => exited,
+    exit,
+    kill: async (): Promise<void> => {
+      if (!exited) {
+        child.kill("SIGKILL");
+        await exit;
+      }
+    },
+  };
+}
+
+const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitFor(
+  run: AttachRun,
+  done: () => boolean,
+  what: string,
+  ms = 1_500,
+): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (!done()) {
+    if (Date.now() > deadline) {
+      throw new Error(
+        `timed out waiting for ${what}: stdout=${JSON.stringify(run.stdout())} ` +
+          `stderr=${JSON.stringify(run.stderr())}`,
+      );
+    }
+    if (run.exited()) {
+      return;
+    }
+    await delay(10);
+  }
+}
+
+const firstLine = (text: string): string => text.split("\n")[0] ?? "";
+
+/** The first attach frame, or the executable's failure if it exits before sending one. */
+const firstAttachFrame = async (fake: FakeDaemon, run: AttachRun): Promise<unknown> => {
+  const line = await Promise.race([
+    fake.lines.next((value) => value.includes('"attach"')),
+    run.exit.then(() => {
+      throw new Error(`attach exited before a frame: ${run.stderr()}`);
+    }),
+  ]);
+  return JSON.parse(line);
+};
+
+describe("attach --emacs-v1 executable hello", () => {
+  it("prints one bounded hello JSON record first, before resolving a socket", async () => {
+    const path = await socketPath();
+    const run = startAttach(path, ["--emacs-v1"]);
+    try {
+      await waitFor(run, () => run.stdout().includes("\n") || run.exited(), "the hello record");
+      const line = firstLine(run.stdout());
+      expect(line).not.toBe("");
+      expect(JSON.parse(line)).toMatchObject({ type: "hello" });
+      expect(Buffer.byteLength(line, "utf8")).toBeLessThanOrEqual(8192);
+    } finally {
+      await run.kill();
+    }
+  });
+
+  it("leaves the legacy --emacs output free of a hello record", async () => {
+    const path = await socketPath();
+    const run = startAttach(path, ["--emacs"]);
+    try {
+      // It is waiting to connect, but must not have emitted a control record first.
+      await delay(300);
+      expect(run.stdout()).not.toContain('"hello"');
+    } finally {
+      await run.kill();
+    }
+  });
+});
+
+describe("attach --emacs-v1 capability negotiation", () => {
+  it("requests sl013-v1 in its first attach frame", async () => {
+    const path = await socketPath();
+    const fake = await fakeDaemon(path);
+    const run = startAttach(path, ["--emacs-v1"]);
+    try {
+      await waitFor(run, () => run.stdout().includes("\n") || run.exited(), "hello");
+      expect(await firstAttachFrame(fake, run)).toEqual({
+        type: "attach",
+        capabilities: [CAPABILITY],
+      });
+    } finally {
+      await run.kill();
+      fake.destroy();
+    }
+  });
+
+  it("keeps a legacy --emacs attach frame unchanged", async () => {
+    const path = await socketPath();
+    const fake = await fakeDaemon(path);
+    const run = startAttach(path, ["--emacs"]);
+    try {
+      expect(await firstAttachFrame(fake, run)).toEqual({ type: "attach" });
+    } finally {
+      await run.kill();
+      fake.destroy();
+    }
+  });
+
+  it("fails closed with restart guidance when an old daemon refuses capabilities", async () => {
+    const path = await socketPath();
+    const fake = await fakeDaemon(path, (socket) => {
+      socket.write(encodeLine({ type: "error", message: "attach: unknown key capabilities" }));
+    });
+    const run = startAttach(path, ["--emacs-v1"], '{"type":"input","content":"draft"}\n');
+    try {
+      await waitFor(run, () => run.exited(), "the refusal to stop the executable");
+      expect(await run.exit).not.toBe(0);
+      const hello = firstLine(run.stdout());
+      expect(hello).not.toBe("");
+      expect(JSON.parse(hello)).toMatchObject({ type: "hello" });
+      expect(run.stderr()).toMatch(/sl013-v1|capabilit/);
+      expect(run.stderr()).toMatch(/restart|update/);
+      expect(fake.lines.items.filter((line) => line.includes('"input"'))).toHaveLength(0);
+    } finally {
+      await run.kill();
+      fake.destroy();
+    }
+  });
+
+  it("fails closed when the daemon attaches without granting sl013-v1", async () => {
+    const path = await socketPath();
+    const fake = await fakeDaemon(path, (socket) => {
+      socket.write(encodeLine({ type: "attached", conversation: 1 }));
+    });
+    const run = startAttach(path, ["--emacs-v1"], '{"type":"input","content":"draft"}\n');
+    try {
+      await waitFor(run, () => run.exited(), "the missing grant to stop the executable");
+      expect(await run.exit).not.toBe(0);
+      const hello = firstLine(run.stdout());
+      expect(hello).not.toBe("");
+      expect(JSON.parse(hello)).toMatchObject({ type: "hello" });
+      expect(run.stderr()).toMatch(/sl013-v1|capabilit|incompatible/);
+      expect(fake.lines.items.filter((line) => line.includes('"input"'))).toHaveLength(0);
+    } finally {
+      await run.kill();
+      fake.destroy();
+    }
+  });
+
+  // The acknowledgement must be exactly what this connection asked for (design
+  // sec-compatibility): a wider grant, an empty one, a bare string, or a grant on
+  // a connection that asked for nothing are all incompatible pairings, and none
+  // of them may send an operator input.
+  it.each<{
+    name: string;
+    args: string[];
+    capabilities: unknown;
+    diagnostics: "stderr" | "stdout";
+  }>([
+    {
+      name: "a grant wider than the one asked for",
+      args: ["--emacs-v1"],
+      capabilities: [CAPABILITY, "sl013-v2"],
+      diagnostics: "stderr",
+    },
+    {
+      name: "an empty grant",
+      args: ["--emacs-v1"],
+      capabilities: [],
+      diagnostics: "stderr",
+    },
+    {
+      name: "a bare string grant",
+      args: ["--emacs-v1"],
+      capabilities: CAPABILITY,
+      diagnostics: "stderr",
+    },
+    {
+      name: "a grant on a legacy --emacs connection that asked for nothing",
+      args: ["--emacs"],
+      // The legacy mode renders its notices on stdout; only `--emacs-v1` keeps stdout framed.
+      diagnostics: "stdout",
+      capabilities: [CAPABILITY],
+    },
+  ])("fails closed on $name, sending no input", async ({ args, capabilities, diagnostics }) => {
+    const path = await socketPath();
+    const fake = await fakeDaemon(path, (socket) => {
+      socket.write(encodeLine({ type: "attached", conversation: 1, capabilities }));
+    });
+    const run = startAttach(path, args, '{"type":"input","content":"draft"}\n');
+    try {
+      await waitFor(run, () => run.exited(), "the bad acknowledgement to stop the executable");
+      expect(await run.exit).not.toBe(0);
+      const said = diagnostics === "stderr" ? run.stderr() : run.stdout();
+      expect(said).toMatch(/sl013-v1|capabilit|incompatible/);
+      expect(fake.lines.items.filter((line) => line.includes('"input"'))).toHaveLength(0);
+    } finally {
+      await run.kill();
+      fake.destroy();
+    }
+  });
+
+  it("bounds the capability wait when no acknowledgement arrives", async () => {
+    const path = await socketPath();
+    const fake = await fakeDaemon(path);
+    const [input, output] = [new PassThrough(), new PassThrough()];
+    const done = attach(path, input, output, {
+      target: { kind: "root" },
+      inputMode: "frames",
+      presentation: "emacs",
+      // Expected public seam: the capability ack has its own bound, so a silent
+      // daemon cannot hold the client until the connect wait expires.
+      capabilities: [CAPABILITY],
+      capabilityWait: { intervalMs: 10, timeoutMs: 60 },
+    });
+    try {
+      const error = await rejection(
+        Promise.race([
+          done,
+          delay(1_000).then(() => {
+            throw new Error("the capability wait did not settle");
+          }),
+        ]),
+      );
+      expect(error).toBeInstanceOf(NotAttachedError);
+      expect(messageOf(error)).toMatch(/sl013-v1|capabilit|timed out/);
+    } finally {
+      input.end();
+      fake.destroy();
+    }
+  });
+
+  it("refuses the framed mode with no diagnostics stream, writing nothing to stdout", async () => {
+    const path = await socketPath();
+    const [input, output] = [new PassThrough(), new PassThrough()];
+    const printed = collect(output);
+    try {
+      const error = await rejection(attach(path, input, output, { presentation: "emacs-v1" }));
+      expect(messageOf(error)).toBe(
+        "the framed --emacs-v1 mode needs a diagnostics stream; stdout carries records only",
+      );
+      // A stray write would have reached the readable side by the next tick.
+      await delay(10);
+      expect(printed()).toBe("");
+    } finally {
+      input.end();
+    }
+  });
+});
+
+// The framed mode's stdout carries typed JSON records only (design sec-queue-view):
+// every write is one line with an explicit type, and a `text` record carries
+// exactly the text the legacy `--emacs` presentation renders for the same event.
+// Queue, admission and settlement records are later phases; no other type exists yet.
+const RECORD_TYPES = new Set(["hello", "text", "queue", "admission", "settlement"]);
+
+/** `stdout`'s complete lines as records: a line that is not a JSON object fails the test. */
+function stdoutRecords(stdout: string): JsonRecord[] {
+  const complete = stdout.slice(0, stdout.lastIndexOf("\n") + 1);
+  if (complete === "") {
+    return [];
+  }
+  return complete
+    .slice(0, -1)
+    .split("\n")
+    .map((line): JsonRecord => {
+      let value: unknown;
+      try {
+        value = JSON.parse(line);
+      } catch {
+        throw new Error(`not a JSON record: ${JSON.stringify(line)}`);
+      }
+      if (!isRecord(value)) {
+        throw new Error(`not a JSON record object: ${JSON.stringify(line)}`);
+      }
+      return value;
+    });
+}
+
+/** A user turn as the daemon sends it in a snapshot. */
+const userEntry = (text: string): JsonRecord => ({
+  kind: "pi.user",
+  model: [{ role: "user", content: text }],
+});
+
+/** An assistant answer as the daemon sends it; its text may hold newlines and controls. */
+const assistantEntry = (text: string): JsonRecord => ({
+  kind: "pi.assistant",
+  model: [{ role: "assistant", content: [{ type: "text", text }] }],
+});
+
+const snapshotOf = (entries: unknown[]): JsonRecord => ({
+  type: "snapshot",
+  entries,
+  tools: [],
+  nestedTools: [],
+  compactions: [],
+  inbox: [],
+  agent: {},
+  usage: {},
+});
+
+/** The multi-line answer both modes must carry as the same text. */
+const MULTILINE = "first line\nsecond line\n\nfourth line";
+
+/**
+ * A daemon that binds the connection, replays a snapshot, then ends one more
+ * multi-line answer. It acknowledges exactly `capabilities`: the framed client
+ * asks for `sl013-v1`, a legacy `--emacs` client for nothing.
+ */
+const scriptedDaemon = (path: string, capabilities?: readonly string[]): Promise<FakeDaemon> =>
+  fakeDaemon(path, (socket) => {
+    socket.write(
+      encodeLine({
+        type: "attached",
+        conversation: 1,
+        ...(capabilities === undefined ? {} : { capabilities: [...capabilities] }),
+      }),
+    );
+    const entries = [userEntry("hi"), assistantEntry(MULTILINE)];
+    socket.write(encodeLine(snapshotOf(entries)));
+    socket.write(encodeLine({ type: "message_end", entry: assistantEntry("tail one\ntail two") }));
+  });
+
+/** The transcript both runs print once the scripted daemon has said everything: its last line. */
+const TRANSCRIPT_END = "tail two";
+
+describe("attach --emacs-v1 text framing", () => {
+  it("writes one typed JSON record per stdout line, text escaped so newlines stay in one record", async () => {
+    const path = await socketPath();
+    const fake = await scriptedDaemon(path, [CAPABILITY]);
+    const run = startAttach(path, ["--emacs-v1"]);
+    try {
+      await waitFor(run, () => run.stdout().includes(TRANSCRIPT_END), "the framed transcript");
+      const records = stdoutRecords(run.stdout());
+      const types = records.map((record) => record["type"]);
+      // The hello record stays first, and nothing outside the typed set is written.
+      expect(types[0]).toBe("hello");
+      expect(types.filter((type) => !RECORD_TYPES.has(String(type)))).toEqual([]);
+      // This phase frames text and hello only: no raw transcript line reaches stdout.
+      expect(types.filter((type) => type !== "hello" && type !== "text")).toEqual([]);
+      const texts = records
+        .filter((record) => record["type"] === "text")
+        .map((record) => record["text"]);
+      expect(texts).not.toHaveLength(0);
+      // A record carrying multi-line text is still one stdout line, JSON escaped.
+      expect(texts.filter((text) => typeof text === "string" && text.includes("\n"))).not.toEqual(
+        [],
+      );
+      // Every newline in stdout ends a record: no write of the transcript broke a line.
+      expect(run.stdout().split("\n").length).toBe(records.length + 1);
+      expect(run.stdout()).not.toContain(MULTILINE);
+      expect(texts.join("")).toContain(MULTILINE);
+    } finally {
+      await run.kill();
+      fake.destroy();
+    }
+  });
+
+  it("carries exactly the text --emacs renders, whose stdout is unchanged", async () => {
+    const framedPath = await socketPath();
+    const framedFake = await scriptedDaemon(framedPath, [CAPABILITY]);
+    const framed = startAttach(framedPath, ["--emacs-v1"]);
+    try {
+      await waitFor(
+        framed,
+        () => framed.stdout().includes(TRANSCRIPT_END),
+        "the framed transcript",
+      );
+      const texts = stdoutRecords(framed.stdout())
+        .filter((record) => record["type"] === "text")
+        .map((record) => String(record["text"]));
+      const legacyPath = await socketPath();
+      const legacyFake = await scriptedDaemon(legacyPath);
+      const legacy = startAttach(legacyPath, ["--emacs"]);
+      try {
+        await waitFor(
+          legacy,
+          () => legacy.stdout().includes(TRANSCRIPT_END),
+          "the emacs transcript",
+        );
+        // The legacy mode prints the same transcript raw on stdout, with the client
+        // notice it keeps there: the framed mode moves that notice to stderr.
+        expect(legacy.stdout()).toBe(`[status] connected\n${texts.join("")}`);
+        expect(framed.stderr()).toContain("[status] connected");
+      } finally {
+        await legacy.kill();
+        legacyFake.destroy();
+      }
+    } finally {
+      await framed.kill();
+      framedFake.destroy();
+    }
+  });
+
+  it("says a refused attach on stderr, leaving only the hello record on stdout", async () => {
+    const path = await socketPath();
+    const fake = await fakeDaemon(path, (socket) => {
+      socket.write(encodeLine({ type: "error", message: "attach: no such conversation 9" }));
+    });
+    const run = startAttach(path, ["--emacs-v1"]);
+    try {
+      await waitFor(run, () => run.exited(), "the refusal to stop the executable");
+      expect(await run.exit).not.toBe(0);
+      expect(stdoutRecords(run.stdout()).map((record) => record["type"])).toEqual(["hello"]);
+      expect(run.stderr()).toContain("no such conversation 9");
+    } finally {
+      await run.kill();
+      fake.destroy();
+    }
+  });
+
+  it("says a usage refusal on stderr, with stdout empty and exit 2", async () => {
+    const path = await socketPath();
+    const run = startAttach(path, ["--emacs-v1", "--emacs"]);
+    try {
+      expect(await run.exit).toBe(2);
+      expect(run.stdout()).toBe("");
+      expect(run.stderr()).toContain("usage: malebolge-attach");
+    } finally {
+      await run.kill();
+    }
+  });
+
+  // No daemon answers, so the connect wait runs its full ten seconds before failing.
+  it("says a connect failure on stderr, leaving only the hello record on stdout", async () => {
+    const path = await socketPath();
+    const run = startAttach(path, ["--emacs-v1"]);
+    try {
+      expect(await run.exit).not.toBe(0);
+      expect(stdoutRecords(run.stdout()).map((record) => record["type"])).toEqual(["hello"]);
+      expect(run.stderr()).toMatch(/cannot connect/);
+    } finally {
+      await run.kill();
+    }
+  }, 20_000);
+});
+
+describe("attach --emacs-v1 old-daemon skew", () => {
+  it("names capabilities as version skew and tells the operator to restart", () => {
+    expect(skewOf("attach: unknown key capabilities")).toBe("capabilities");
+    expect(skewHint("capabilities")).toMatch(/restart|update/);
   });
 });

@@ -32,8 +32,13 @@ export type Printable =
   | TopicsMessage
   | ClientNotice;
 
-/** How the output reads: the terminal's own, or an Emacs comint buffer's. */
-export type Presentation = "terminal" | "emacs";
+/**
+ * How the output reads: the terminal's own, an Emacs comint buffer's, or the
+ * negotiated `--emacs-v1` mode's. The framed mode's text is exactly the Emacs
+ * buffer's; `attach` wraps each write of it in a typed `text` record, so the
+ * renderer itself never frames anything (design sec-queue-view).
+ */
+export type Presentation = "terminal" | "emacs" | "emacs-v1";
 
 export interface RendererOptions {
   presentation?: Presentation;
@@ -212,6 +217,8 @@ const EMACS: PresentationTable = {
 const PRESENTATIONS: Record<Presentation, PresentationTable> = {
   terminal: TERMINAL,
   emacs: EMACS,
+  // The framed mode's `text` payload is the Emacs text verbatim: one transcript, not two.
+  "emacs-v1": EMACS,
 };
 
 /** A wake entry's fields a transcript line reads (src/wake/task.ts `entryOf`). */

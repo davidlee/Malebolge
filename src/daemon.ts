@@ -20,6 +20,9 @@ import {
   type ListQuery,
   type ModelsMessage,
   parseConnectionMessage,
+  requestIdVerified,
+  SL013_V1,
+  type Sl013Capability,
   type TopicSummary,
   type TopicsMessage,
 } from "./protocol.ts";
@@ -57,6 +60,8 @@ interface Connection {
   modelRefs: () => string[];
   /** The daemon's one after-input hook: the bridge's refill, on the room profile only. */
   onOperatorInput?: (conversation: ConversationId) => Promise<void>;
+  /** The grant this connection holds; absent until its own attach frame asked for it. */
+  capabilities?: readonly Sl013Capability[] | undefined;
   /** The conversation the first line bound; `undefined` until then. */
   bound?: Conversation;
   /** The bound conversation's event stream, once acquired. */
@@ -72,7 +77,12 @@ const alreadyAttached = (conversation: Conversation): ErrorMessage => ({
   message: `already attached to conversation ${String(conversation.id)}`,
 });
 
-/** One input's turn: the daemon's gate, then the draft built from the validated fields. */
+/**
+ * One input's turn: the daemon's gate, then the draft built from the validated
+ * fields. It takes the input as given: what an operator input must also carry is
+ * `verifiedInput`'s question, asked by `act` before this; the daemon's own
+ * orientation text is no operator input and carries no id.
+ */
 async function submitInput(
   state: Connection,
   conversation: Conversation,
@@ -87,6 +97,37 @@ async function submitInput(
   await conversation.submit(draft, context);
 }
 
+/**
+ * The negotiated operator input's payload-bound identity, checked before submission
+ * (design sec-input-context). A granted connection's id must be the canonical
+ * SL013/1 id of exactly this content, normalized mode and three-way context, and
+ * every operator input on that connection carries one — an admission and a retry
+ * are keyed by it, so an input without one has nothing to be bound to. An
+ * ungranted connection may not claim the new semantics at all, but its opaque
+ * legacy request ids stay exactly as opaque as they were. Nothing here reaches
+ * pi-durable: a refusal is answered and the input is never submitted.
+ */
+function verifiedInput(
+  state: Connection,
+  message: Extract<ClientMessage, { type: "input" }>,
+): void {
+  const negotiated = message.mode !== undefined || message.hostContext !== undefined;
+  if (state.capabilities === undefined) {
+    if (negotiated) {
+      throw new Error(`input mode and hostContext need the ${SL013_V1} grant`);
+    }
+    return;
+  }
+  if (message.requestId === undefined) {
+    throw new Error(`an operator input needs a payload-bound ${SL013_V1} requestId`);
+  }
+  requestIdVerified(message.requestId, {
+    content: message.content,
+    mode: message.mode,
+    hostContext: message.hostContext,
+  });
+}
+
 /** What a line asks the bound conversation to do; only an input or an orient runs `beforeInput`. */
 async function act(
   state: Connection,
@@ -95,6 +136,9 @@ async function act(
 ): Promise<void> {
   switch (message.type) {
     case "input":
+      // The one operator path: identity first, so a refusal never submits
+      // (`orient` is the daemon's own text and carries no id).
+      verifiedInput(state, message);
       await submitInput(state, conversation, message);
       await state.onOperatorInput?.(conversation.id);
       return;
@@ -142,9 +186,14 @@ async function bind(
   }
   state.bound = conversation;
   if (ack) {
-    // `exactOptionalPropertyTypes`: an unindexed conversation's reply has no summary key.
+    // `exactOptionalPropertyTypes`: an unindexed conversation's reply has no summary key,
+    // and an unnegotiated connection's reply has no capabilities key (design sec-compatibility).
     const attached = { type: "attached", conversation: conversation.id } as const;
-    write(state, summary === undefined ? attached : { ...attached, summary });
+    write(state, {
+      ...attached,
+      ...(summary === undefined ? {} : { summary }),
+      ...(state.capabilities === undefined ? {} : { capabilities: [...state.capabilities] }),
+    });
   }
   write(state, stream.snapshot);
   stream.start((events) => {
@@ -160,14 +209,20 @@ async function bind(
 const bindRoot = (state: Connection, conversations: Conversations): Promise<boolean> =>
   bind(state, conversations, conversations.root, false);
 
-/** Open the attach target, then bind it with the ack; a refusal ends the connection. */
+/**
+ * Open the attach target, then bind it with the ack; a refusal ends the connection.
+ * A requested grant is answered in that ack, and only after the binding exists, so
+ * a granted connection is one the daemon has already watched. Root is an explicit
+ * attach too: it asks in the same frame, and it is answered in the same ack.
+ */
 async function bindTarget(
   state: Connection,
   conversations: Conversations,
-  target: AttachMessage["target"],
+  frame: AttachMessage,
 ): Promise<void> {
+  state.capabilities = frame.capabilities;
   try {
-    const conversation = await conversations.open(target);
+    const conversation = await conversations.open(frame.target);
     await bind(state, conversations, conversation, true);
   } catch (error) {
     fail(state, error);
@@ -232,7 +287,7 @@ type FrameHandler<K extends FirstLineFrame["type"]> = (
  * row a compile error. Each row stays thin; `answer` settles.
  */
 const FIRST_LINE: { [K in FirstLineFrame["type"]]: FrameHandler<K> } = {
-  attach: (state, conversations, frame) => bindTarget(state, conversations, frame.target),
+  attach: (state, conversations, frame) => bindTarget(state, conversations, frame),
   list: (state, conversations, frame) =>
     answer(state, () => listAnswer(state, conversations, frame.query)),
   // One write, one record back, the same reply shape a topics listing uses.

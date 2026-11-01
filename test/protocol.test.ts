@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   FrameRefused,
   parseClientMessage,
   parseConnectionMessage,
   parseFirstLineFrame,
+  requestIdOf,
   topicNameOf,
 } from "../src/protocol.ts";
 import { NAME_RULE } from "./harness-fixture.ts";
@@ -376,5 +378,241 @@ describe("parseFirstLineFrame", () => {
     expect(errorOf(() => parseFirstLineFrame({ type: "list", page: 2 }))).toBe(
       "list: unknown key page",
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SL-013 PHASE-02 (VT-1): capability negotiation, negotiated input fields and
+// the canonical request identity. The parser is the strict boundary: malformed
+// capabilities and negotiated fields are refused before a daemon can act on
+// them. Request ids stay opaque to legacy connections, so the canonical helper
+// is the place the exact 97-byte nonce.digest spelling is asserted.
+// ---------------------------------------------------------------------------
+
+const CAPABILITY = "sl013-v1";
+
+const canonicalField = (bytes: Buffer): Buffer =>
+  Buffer.concat([Buffer.from(String(bytes.length), "ascii"), Buffer.from(":"), bytes]);
+
+const canonicalContext = (value: string | null | undefined): Buffer => {
+  if (value === undefined) {
+    return Buffer.from("A");
+  }
+  return value === null
+    ? Buffer.from("N")
+    : Buffer.concat([Buffer.from("S"), Buffer.from(value, "utf8")]);
+};
+
+/** The digest input design sec-6 fixes: `SL013/1\n`, then content, mode and context fields. */
+const canonicalDigest = (input: {
+  content: string;
+  mode?: string;
+  hostContext?: string | null;
+}): string => {
+  const mode = input.mode ?? "followUp";
+  const payload = Buffer.concat([
+    Buffer.from("SL013/1\n"),
+    canonicalField(Buffer.from(input.content, "utf8")),
+    canonicalField(Buffer.from(mode, "utf8")),
+    canonicalField(canonicalContext(input.hostContext)),
+  ]);
+  return createHash("sha256").update(payload).digest("hex");
+};
+
+const NONCE = "0123456789abcdef0123456789abcdef";
+const requestIdFor = (input: {
+  content: string;
+  mode?: string;
+  hostContext?: string | null;
+}): string => `${NONCE}.${canonicalDigest(input)}`;
+
+describe("SL-013 PHASE-02: attach capabilities", () => {
+  it.each([
+    [
+      { type: "attach", capabilities: [CAPABILITY] },
+      { type: "attach", target: { kind: "root" }, capabilities: [CAPABILITY] },
+    ],
+    [
+      { type: "attach", conversation: 3, capabilities: [CAPABILITY] },
+      { type: "attach", target: { kind: "existing", id: 3 }, capabilities: [CAPABILITY] },
+    ],
+    [
+      { type: "attach", new: true, cwd: "/tmp/w", capabilities: [CAPABILITY] },
+      {
+        type: "attach",
+        target: { kind: "new", cwd: "/tmp/w" },
+        capabilities: [CAPABILITY],
+      },
+    ],
+  ])("parses the exact requested grant on %j", (message, frame) => {
+    expect(parseConnectionMessage(JSON.stringify(message))).toEqual(frame);
+  });
+
+  it("leaves the capability key absent when the client did not ask (legacy)", () => {
+    const frame = parseConnectionMessage('{"type":"attach"}');
+    expect(Object.hasOwn(frame, "capabilities")).toBe(false);
+  });
+
+  it.each([
+    { capabilities: CAPABILITY },
+    { capabilities: null },
+    { capabilities: ["sl013-v2"] },
+    { capabilities: [CAPABILITY, "sl013-v2"] },
+    { capabilities: [1] },
+    { capabilities: [] },
+  ])("refuses the malformed or unknown request %j", (extra) => {
+    expect(() => parseConnectionMessage(JSON.stringify({ type: "attach", ...extra }))).toThrow(
+      FrameRefused,
+    );
+  });
+
+  it("refuses an unknown capability by name, not by attaching root", () => {
+    expect(() => parseConnectionMessage('{"type":"attach","capabilities":["sl013-v2"]}')).toThrow(
+      /capabilit/,
+    );
+  });
+});
+
+describe("SL-013 PHASE-02: negotiated input fields", () => {
+  it("parses mode and each three-way host context shape", () => {
+    const modes = [
+      ["steer", "/tmp/S:work"],
+      ["followUp", null],
+    ] as const;
+    for (const [mode, hostContext] of modes) {
+      const message = {
+        type: "input",
+        content: "  exact content\n",
+        requestId: requestIdFor({ content: "  exact content\n", mode, hostContext }),
+        mode,
+        hostContext,
+      };
+      expect(parseClientMessage(JSON.stringify(message))).toEqual(message);
+    }
+
+    const omitted = {
+      type: "input",
+      content: "hi",
+      requestId: requestIdFor({ content: "hi", mode: "followUp" }),
+      mode: "followUp",
+    };
+    const parsed = parseClientMessage(JSON.stringify(omitted));
+    expect(parsed).toEqual(omitted);
+    expect(Object.hasOwn(parsed, "hostContext")).toBe(false);
+  });
+
+  it("keeps a string context verbatim, including controls and marker-leading paths", () => {
+    for (const hostContext of ["", "/tmp/a\u0000b", "A", "N", "S/tmp/work", "w\u00f6rk/\u65e5"]) {
+      const message = {
+        type: "input",
+        content: "hi",
+        requestId: requestIdFor({ content: "hi", mode: "followUp", hostContext }),
+        mode: "followUp",
+        hostContext,
+      };
+      expect(parseClientMessage(JSON.stringify(message))).toEqual(message);
+    }
+  });
+
+  it.each([
+    { mode: "Steer" },
+    { mode: "followup" },
+    { mode: "" },
+    { mode: null },
+    { mode: 1 },
+    { hostContext: 1 },
+    { hostContext: true },
+    { hostContext: [] },
+    { hostContext: {} },
+  ])("refuses the invalid negotiated field %j", (extra) => {
+    expect(() =>
+      parseClientMessage(JSON.stringify({ type: "input", content: "hi", ...extra })),
+    ).toThrow(/mode|hostContext|context/);
+  });
+
+  it("accepts exactly 4096 UTF-8 bytes and refuses 4097", () => {
+    const atLimit = "\u00e9".repeat(2048);
+    expect(Buffer.byteLength(atLimit, "utf8")).toBe(4096);
+    const accepted = {
+      type: "input",
+      content: "hi",
+      requestId: requestIdFor({ content: "hi", mode: "followUp", hostContext: atLimit }),
+      mode: "followUp",
+      hostContext: atLimit,
+    };
+    expect(parseClientMessage(JSON.stringify(accepted))).toEqual(accepted);
+
+    const overLimit = `${atLimit}a`;
+    expect(Buffer.byteLength(overLimit, "utf8")).toBe(4097);
+    expect(() =>
+      parseClientMessage(
+        JSON.stringify({
+          type: "input",
+          content: "hi",
+          requestId: requestIdFor({ content: "hi", mode: "followUp", hostContext: overLimit }),
+          mode: "followUp",
+          hostContext: overLimit,
+        }),
+      ),
+    ).toThrow(/hostContext|4096|bytes/);
+  });
+});
+
+describe("SL-013 PHASE-02: canonical request identity", () => {
+  // Byte-level vectors from design sec-6. `hi` absent context normalizes the
+  // omitted mode to followUp; explicit followUp must hash identically.
+  const VECTORS = [
+    [
+      "omitted mode and absent context",
+      { content: "hi" },
+      "11f86fb58b6a4beadd97fa9ac24ab9ffa5b3f74434cc65bbf6ca2a6266e7abe8",
+    ],
+    [
+      "explicit followUp",
+      { content: "hi", mode: "followUp" },
+      "11f86fb58b6a4beadd97fa9ac24ab9ffa5b3f74434cc65bbf6ca2a6266e7abe8",
+    ],
+    [
+      "steer",
+      { content: "hi", mode: "steer" },
+      "84b1d354ec87b605bfeff8035642825431d8932baa322b6afc35092ce3a62644",
+    ],
+    [
+      "explicit null",
+      { content: "hi", hostContext: null },
+      "adf436deb913ed6bebe4a86e335e1b05d8e82e87cddb760a2013784240d73a21",
+    ],
+    [
+      "string",
+      { content: "hi", hostContext: "/tmp/x" },
+      "b88b4ee34f0bb9781b6f6b0d0bbff20433029a6529322052e6cd4abf9bbfdc45",
+    ],
+    [
+      "S marker",
+      { content: "hi", hostContext: "S/tmp/x" },
+      "ff4d9b1e38b584784579b70532d3a3f931531bc4d8c818bfc2b5b247072a4c40",
+    ],
+    [
+      "multibyte content and context",
+      { content: "h\u00e9llo", hostContext: "/tmp/\u65e5\u672c" },
+      "36b5dcbc728e585da8ae18153d5c77d5ecf6e6b67a68b56597e676a53090fe75",
+    ],
+  ] as const;
+
+  it.each(VECTORS)("hashes %s to the exact 97-byte id", (_name, input, digest) => {
+    const id = requestIdOf(NONCE, input);
+    expect(id).toBe(`${NONCE}.${digest}`);
+    expect(id).toHaveLength(97);
+    expect(id).toMatch(/^[0-9a-f]{32}\.[0-9a-f]{64}$/);
+  });
+
+  it("keeps absent, null and string context distinct", () => {
+    const ids = [
+      requestIdOf(NONCE, { content: "hi", mode: "followUp" }),
+      requestIdOf(NONCE, { content: "hi", mode: "followUp", hostContext: null }),
+      requestIdOf(NONCE, { content: "hi", mode: "followUp", hostContext: "" }),
+      requestIdOf(NONCE, { content: "hi", mode: "followUp", hostContext: "S" }),
+    ];
+    expect(new Set(ids).size).toBe(ids.length);
   });
 });

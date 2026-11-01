@@ -37,6 +37,8 @@ interface AttachArgs {
   isNew: boolean;
   here: boolean;
   emacs: boolean;
+  /** The negotiated Emacs mode: it frames records and requires the `sl013-v1` grant. */
+  emacsV1: boolean;
   list: boolean;
   topics: boolean;
   models: boolean;
@@ -57,6 +59,7 @@ const OPTIONS = {
   toolset: { type: "string" },
   model: { type: "string" },
   emacs: { type: "boolean" },
+  "emacs-v1": { type: "boolean" },
   list: { type: "boolean" },
   topics: { type: "boolean" },
   models: { type: "boolean" },
@@ -89,6 +92,7 @@ function parseAttachArgs(args: string[]): AttachArgs {
       isNew: values.new === true,
       here: values.here === true,
       emacs: values.emacs === true,
+      emacsV1: values["emacs-v1"] === true,
       list: values.list === true,
       topics: values.topics === true,
       models: values.models === true,
@@ -123,6 +127,7 @@ function flagsOf(args: AttachArgs): ReadonlyMap<string, boolean> {
     ["no-model", args.noModel],
     ["here", args.here],
     ["emacs", args.emacs],
+    ["emacs-v1", args.emacsV1],
     ["list", args.list],
     ["topics", args.topics],
     ["models", args.models],
@@ -362,6 +367,26 @@ function standaloneListing(
   return { mode: "models", wait: LIST_WAIT };
 }
 
+/**
+ * The output mode a command line asks for: the terminal's own, the legacy Emacs
+ * frames, or the negotiated `--emacs-v1` frames (design sec-compatibility).
+ */
+function presentationOf(parsed: AttachArgs): {
+  inputMode: InputMode;
+  presentation: Presentation;
+} {
+  if (parsed.emacs && parsed.emacsV1) {
+    throw new UsageError("emacs and emacs-v1 are exclusive");
+  }
+  if (parsed.emacsV1) {
+    // The new mode is the framed one, and it requires the sl013-v1 grant.
+    return { inputMode: "frames", presentation: "emacs-v1" };
+  }
+  return parsed.emacs
+    ? { inputMode: "frames", presentation: "emacs" }
+    : { inputMode: "lines", presentation: "terminal" };
+}
+
 /** The one parse of a command line: what it asks, or a `UsageError` refusing it. */
 export function attachInvocationOf(args: string[]): AttachInvocation {
   const parsed = parseAttachArgs(args);
@@ -397,9 +422,7 @@ export function attachInvocationOf(args: string[]): AttachInvocation {
       : { mode: "list", wait: LIST_WAIT, topic: topicNamed(parsed.topic) };
   }
   const target = targetFrom(parsed);
-  return parsed.emacs
-    ? { target, inputMode: "frames", presentation: "emacs" }
-    : { target, inputMode: "lines", presentation: "terminal" };
+  return { target, ...presentationOf(parsed) };
 }
 
 /** The client's git root, `undefined` outside a repository: injected, so tests need no repo. */
@@ -419,7 +442,18 @@ function checkHereAlone(here: boolean, given: ReadonlyMap<string, boolean>): voi
     // `--set-topic --here` still takes the toolset and model: `--here` names the directory alone.
     checkAlone(
       "here",
-      ["new", "cwd", "emacs", "list", "set-topic", "toolset", "no-toolset", "model", "no-model"],
+      [
+        "new",
+        "cwd",
+        "emacs",
+        "emacs-v1",
+        "list",
+        "set-topic",
+        "toolset",
+        "no-toolset",
+        "model",
+        "no-model",
+      ],
       given,
     );
   }

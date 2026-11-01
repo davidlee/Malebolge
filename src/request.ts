@@ -95,7 +95,7 @@ const UNKNOWN_TYPE = /^unknown message type "([^"]+)"$/;
 const UNKNOWN_KEY = /^[a-z-]+: unknown key ([A-Za-z0-9_]+)$/;
 
 /** The keys whose refusal means the daemon predates the feature the key carries. */
-const SKEWED_KEYS = ["topic", "topics", "models", "toolset", "model"] as const;
+const SKEWED_KEYS = ["topic", "topics", "models", "toolset", "model", "capabilities"] as const;
 
 /**
  * The feature the answering daemon predates, when `message` says it predates

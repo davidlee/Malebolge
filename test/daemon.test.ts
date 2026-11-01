@@ -1,4 +1,5 @@
 import { once } from "node:events";
+import { createHash } from "node:crypto";
 import type { Socket } from "node:net";
 import { join } from "node:path";
 import type { Message } from "@earendil-works/pi-ai";
@@ -1400,6 +1401,296 @@ describe("daemon", () => {
     client.send({ type: "input", content: "two" });
     await client.next(() => runEnds(client) === 2);
     expect(offered[1]).toContain("notes_read");
+  });
+
+  describe("SL-013 PHASE-02 negotiation and request identity", () => {
+    const CAPABILITY = "sl013-v1";
+    const NONCE = "0123456789abcdef0123456789abcdef";
+    const V1_ATTACH = { type: "attach", capabilities: [CAPABILITY] } as const;
+
+    const canonicalField = (bytes: Buffer): Buffer =>
+      Buffer.concat([Buffer.from(String(bytes.length), "ascii"), Buffer.from(":"), bytes]);
+
+    const canonicalContext = (value: string | null | undefined): Buffer => {
+      if (value === undefined) {
+        return Buffer.from("A");
+      }
+      return value === null
+        ? Buffer.from("N")
+        : Buffer.concat([Buffer.from("S"), Buffer.from(value, "utf8")]);
+    };
+
+    /** The canonical id of design sec-6, built here so a forged id is a real mismatch. */
+    const requestIdFor = (input: {
+      content: string;
+      mode?: string;
+      hostContext?: string | null | undefined;
+    }): string => {
+      const mode = input.mode ?? "followUp";
+      const payload = Buffer.concat([
+        Buffer.from("SL013/1\n"),
+        canonicalField(Buffer.from(input.content, "utf8")),
+        canonicalField(Buffer.from(mode, "utf8")),
+        canonicalField(canonicalContext(input.hostContext)),
+      ]);
+      return `${NONCE}.${createHash("sha256").update(payload).digest("hex")}`;
+    };
+
+    /** A negotiated attach, once the grant, snapshot and binding are all visible. */
+    const negotiatedAttach = async (
+      frame: unknown = V1_ATTACH,
+    ): Promise<{
+      client: LineClient<Printable>;
+      attached: EventOf<"attached">;
+      snapshot: EventOf<"snapshot">;
+    }> => {
+      const client = await lineClient(socketPath, toPrintable);
+      clients.push(client);
+      client.send(frame);
+      const attached = await Promise.race([
+        client.next(isType("attached")),
+        client.next(isType("error")).then((error) => {
+          throw new Error(`negotiated attach refused: ${error.message}`);
+        }),
+        client.closed().then(() => {
+          throw new Error("daemon closed before granting sl013-v1");
+        }),
+      ]);
+      const snapshot = await client.next(isType("snapshot"));
+      return { client, attached, snapshot };
+    };
+
+    const submissionOf = (requestId: string): Promise<unknown> =>
+      test.harness.commit((tx) => tx.submissionByRequest(test.root.id, requestId), context);
+
+    const operatorEntries = async (): Promise<readonly unknown[]> =>
+      (await test.root.entries({}, 50, undefined, context)).items.filter(
+        (entry) => entry.kind === "pi.user",
+      );
+
+    it("grants sl013-v1 on an explicit root attach, after binding", async () => {
+      await start();
+      const { client, attached } = await negotiatedAttach();
+      expect(isRecord(attached) ? attached.capabilities : undefined).toEqual([CAPABILITY]);
+      expect(attached.conversation).toBe(test.root.id);
+      expect(at(client, "attached")).toBeLessThan(at(client, "snapshot"));
+      expect(daemon.attached()).toEqual([test.root.id]);
+    });
+
+    it("grants sl013-v1 on a created non-root conversation too", async () => {
+      await start();
+      const { attached } = await negotiatedAttach({
+        type: "attach",
+        new: true,
+        capabilities: [CAPABILITY],
+      });
+      expect(isRecord(attached) ? attached.capabilities : undefined).toEqual([CAPABILITY]);
+      expect(attached.conversation).not.toBe(test.root.id);
+    });
+
+    it("withholds the grant and every new frame from an unnegotiated client", async () => {
+      await start();
+      test.faux.setResponses([fauxAssistantMessage([fauxText("hello")])]);
+      const client = await lineClient(socketPath, toPrintable);
+      clients.push(client);
+      client.send({ type: "attach" });
+      const attached = await client.next(isType("attached"));
+      expect(Object.hasOwn(attached, "capabilities")).toBe(false);
+      await client.next(isType("snapshot"));
+
+      // A legacy request id is still exactly that: opaque and accepted.
+      client.send({ type: "input", content: "hi", requestId: "legacy:1" });
+      await client.next(isType("run_end"));
+      expect(await submissionOf("legacy:1")).toBeDefined();
+
+      const newFrameTypes = new Set(["queue", "admission", "settlement", "hello"]);
+      expect(
+        client.received().filter((value) => isRecord(value) && newFrameTypes.has(value.type)),
+      ).toEqual([]);
+      expect(
+        client
+          .received()
+          .filter((value) => isRecord(value) && Object.hasOwn(value, "capabilities")),
+      ).toEqual([]);
+    });
+
+    it.each([
+      { capabilities: CAPABILITY },
+      { capabilities: null },
+      { capabilities: ["sl013-v2"] },
+      { capabilities: [CAPABILITY, "sl013-v2"] },
+      { capabilities: [1] },
+    ])("refuses malformed or unknown capabilities %j before binding", async (extra) => {
+      await start();
+      const client = await lineClient(socketPath, toPrintable);
+      clients.push(client);
+      client.send({ type: "attach", ...extra });
+      const error = await client.next(isType("error"));
+      expect(error.message).toMatch(/^attach: /);
+      expect(error.message).toMatch(/capabilit/);
+      await client.closed();
+      expect(client.received().some(isType("snapshot"))).toBe(false);
+      expect(await conversationIds()).toEqual([test.root.id]);
+    });
+
+    it("accepts a canonical id for the exact content, normalized mode and context", async () => {
+      await start();
+      test.faux.setResponses([fauxAssistantMessage([fauxText("ok")])]);
+      const { client } = await negotiatedAttach();
+      const content = "h\u00e9llo";
+      const mode = "steer";
+      const hostContext = "/tmp/S:\u65e5\u672c";
+      const requestId = requestIdFor({ content, mode, hostContext });
+      client.send({ type: "input", content, mode, hostContext, requestId });
+      await client.next(isType("run_end"));
+      expect(await submissionOf(requestId)).toBeDefined();
+    });
+
+    it("normalizes an omitted mode to followUp before hashing", async () => {
+      await start();
+      test.faux.setResponses([fauxAssistantMessage([fauxText("ok")])]);
+      const { client } = await negotiatedAttach();
+      const requestId = requestIdFor({ content: "hi", mode: "followUp" });
+      // No mode key: the canonical spelling is the explicit followUp one.
+      client.send({ type: "input", content: "hi", requestId });
+      await client.next(isType("run_end"));
+      expect(await submissionOf(requestId)).toBeDefined();
+    });
+
+    // A granted connection speaks the negotiated semantics for every operator
+    // input, not only the ones that carry mode or context: without a valid id
+    // there is nothing to bind an admission or a retry to (design sec-6).
+    it("refuses a granted connection's input without a requestId, even with no mode or context", async () => {
+      await start();
+      const { client } = await negotiatedAttach();
+      client.send({ type: "input", content: "hi" });
+      const error = await client.next(isType("error"));
+      expect(error.message).toMatch(/requestId|request id|SL013/);
+      expect(test.faux.state.callCount).toBe(0);
+      expect(await operatorEntries()).toHaveLength(0);
+    });
+
+    it("refuses an opaque legacy request id once this connection holds the grant", async () => {
+      await start();
+      const { client } = await negotiatedAttach();
+      client.send({ type: "input", content: "hi", requestId: "legacy:1" });
+      const error = await client.next(isType("error"));
+      expect(error.message).toMatch(/requestId|request id|SL013/);
+      expect(test.faux.state.callCount).toBe(0);
+      expect(await submissionOf("legacy:1")).toBeUndefined();
+      expect(await operatorEntries()).toHaveLength(0);
+    });
+
+    it("still submits the daemon's own orientation text on a granted connection", async () => {
+      await start(
+        openTestHarness([]),
+        () => Promise.resolve(),
+        () => Promise.resolve("<orient>fresh</orient>"),
+      );
+      test.faux.setResponses([fauxAssistantMessage([fauxText("oriented")])]);
+      const { client } = await negotiatedAttach();
+      client.send({ type: "orient" });
+      await client.next(isType("run_end"));
+      expect(JSON.stringify(await operatorEntries())).toContain("<orient>fresh</orient>");
+    });
+
+    it.each([
+      ["absent", undefined, {}],
+      ["null", null, { hostContext: null }],
+      ["string", "/tmp/S:/N", { hostContext: "/tmp/S:/N" }],
+    ])("keeps %s context in the canonical id", async (_name, context, extra) => {
+      await start();
+      test.faux.setResponses([fauxAssistantMessage([fauxText("ok")])]);
+      const { client } = await negotiatedAttach();
+      const content = `hi-${_name}`;
+      const mode = "followUp";
+      const requestId = requestIdFor({ content, mode, hostContext: context });
+      client.send({ type: "input", content, mode, ...extra, requestId });
+      await client.next(isType("run_end"));
+      expect(await submissionOf(requestId)).toBeDefined();
+    });
+
+    it.each([
+      ["too short", (id: string): string => id.slice(0, -1)],
+      ["too long", (id: string): string => `${id}0`],
+      ["uppercase", (id: string): string => id.toUpperCase()],
+      ["no separator", (id: string): string => id.replace(".", "_")],
+      ["non-hex", (id: string): string => `${id.slice(0, -1)}g`],
+    ])("refuses the %s request id before submission", async (_name, forge) => {
+      await start();
+      const { client } = await negotiatedAttach();
+      const requestId = forge(
+        requestIdFor({ content: "hi", mode: "steer", hostContext: "/tmp/x" }),
+      );
+      client.send({
+        type: "input",
+        content: "hi",
+        mode: "steer",
+        hostContext: "/tmp/x",
+        requestId,
+      });
+      const error = await client.next(isType("error"));
+      expect(error.message).toMatch(/requestId|request id|digest|SL013/);
+      expect(test.faux.state.callCount).toBe(0);
+      expect(
+        (await test.root.entries({}, 50, undefined, context)).items.filter(
+          (entry) => entry.kind === "pi.user",
+        ),
+      ).toHaveLength(0);
+    });
+
+    it.each([
+      [
+        "content",
+        { content: "other", mode: "steer", hostContext: "/tmp/x" },
+        { content: "hi", mode: "steer", hostContext: "/tmp/x" },
+      ],
+      [
+        "mode",
+        { content: "hi", mode: "followUp", hostContext: "/tmp/x" },
+        { content: "hi", mode: "steer", hostContext: "/tmp/x" },
+      ],
+      [
+        "string context",
+        { content: "hi", mode: "steer", hostContext: "/tmp/y" },
+        { content: "hi", mode: "steer", hostContext: "/tmp/x" },
+      ],
+      [
+        "absent versus null context",
+        { content: "hi", mode: "steer" },
+        { content: "hi", mode: "steer", hostContext: null },
+      ],
+      [
+        "null versus absent context",
+        { content: "hi", mode: "steer", hostContext: null },
+        { content: "hi", mode: "steer" },
+      ],
+      ["steer versus omitted mode", { content: "hi", mode: "steer" }, { content: "hi" }],
+    ])(
+      "refuses a reused id after a %s change before submission",
+      async (_name, idInput, message) => {
+        await start();
+        const { client } = await negotiatedAttach();
+        const requestId = requestIdFor(idInput);
+        client.send({ type: "input", ...message, requestId });
+        const error = await client.next(isType("error"));
+        expect(error.message).toMatch(/requestId|request id|digest|SL013/);
+        expect(test.faux.state.callCount).toBe(0);
+        expect(await submissionOf(requestId)).toBeUndefined();
+      },
+    );
+
+    it("refuses an over-limit host context before submission", async () => {
+      await start();
+      const { client } = await negotiatedAttach();
+      const hostContext = `${"\u00e9".repeat(2048)}a`;
+      expect(Buffer.byteLength(hostContext, "utf8")).toBe(4097);
+      const requestId = requestIdFor({ content: "hi", mode: "steer", hostContext });
+      client.send({ type: "input", content: "hi", mode: "steer", hostContext, requestId });
+      const error = await client.next(isType("error"));
+      expect(error.message).toMatch(/hostContext|4096|bytes/);
+      expect(test.faux.state.callCount).toBe(0);
+    });
   });
 
   describe("attached()", () => {
