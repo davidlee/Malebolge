@@ -1,0 +1,42 @@
+memory_uid = "mem_01a1978328a27a61aad767098aecacbe"
+memory_key = "mem.system.malebolge.bridge-extension-is-a-bind"
+schema_version = 1
+memory_type = "system"
+status = "active"
+title = "pi's bridge extension is a read-only bind of this checkout, not a deployed copy"
+summary = "Editing pi-bridge/ is live: ~/.pi/agent/extensions/malebolge-bridge is an ro bind of ~/dev/malebolge/pi-bridge (flake.nix, DEC-074 clause 3), so no deploy or copy step exists."
+created = "2026-11-01"
+updated = "2026-11-01"
+
+[scope]
+paths = ["pi-bridge/", "flake.nix"]
+globs = []
+commands = []
+tags = ["pi-bridge", "jail", "deploy", "flake", "gotcha"]
+workspace = "default"
+repo = "github.com/davidlee/Malebolge"
+repo_id_kind = "remote"
+repo_id_confidence = "high"
+
+[git]
+anchor_kind = "commit"
+commit = "a3d6a588e8b10e641403a25da49c29869ead24fb"
+tree = "fe2f31f73773a1cd74be6310e54102ada32a675c"
+ref_name = "refs/heads/main"
+checkout_state_id = ""
+base_commit = "a3d6a588e8b10e641403a25da49c29869ead24fb"
+verified_sha = ""
+normalizer = ""
+
+[review]
+verification_state = "unverified"
+reviewed = ""
+review_by = ""
+
+[trust]
+trust_level = "high"
+
+[ranking]
+severity = "high"
+weight = 0
+
