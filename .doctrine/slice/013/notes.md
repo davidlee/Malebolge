@@ -564,3 +564,68 @@ minutes, TDD red→green in one pass with two self-caught lint/type regressions
 The seat re-ran every gate, read both source diffs and all six tests, confirmed
 no test was deleted or weakened (`test/daemon.test.ts` is +242/−0), committed
 explicit paths, and transitioned the phase.
+
+### PHASE-05 landed
+
+Landed across `875bc66` (queue projection), `bb85815` (settlements and
+reconciliation) and `d339773` (the boundary fix below). PHASE-05's charter was
+killed by the 30-minute tool timeout after committing the queue half; the seat
+landed the settlement half after verifying it, then repaired a real regression
+the full suite caught.
+
+- `875bc66` — one watch per granted attachment on the bound conversation;
+  `docs["pi.inbox"].items` projected into a complete replacement `queue` frame
+  on each serialized view revision; rows carry stable submission id, mode, an
+  actor read only from the entry kind (`unknown` otherwise), an escaped preview
+  cut to 1024 code points with a per-row truncation flag, the first 50 inputs
+  with a list truncation flag, and a whole-frame 128 KiB bound that drops
+  trailing rows rather than the bound. Queued writes and host-context notes are
+  omitted from the human list. An absent `pi.inbox` is empty only because the
+  installed harness's `InboxDoc` starts `{items: []}` and every creation commit
+  writes it; anything present but unreadable is `unavailable`, never empty.
+- `bb85815` — settlement frames on the same connection-wide revision sequence,
+  carrying the status the durable record holds, the entry id only when the
+  record supplies one, and a reason escaped and cut at a code-point boundary to
+  1024 bytes inside the 8192-byte frame. The daemon follows an admitted
+  submission with the public status/wait interfaces, re-reads status when a
+  queue row leaves rather than reading that as an outcome, answers `unknown`
+  where it cannot prove one, bounds tracked submissions at 64 and reports the
+  limit instead of dropping one silently. Reconnect reconciles by request id
+  against the record; an unnegotiated connection is refused reconciliation and
+  receives no settlement. The attach client parses the three control record
+  types through their own parsers, keeps one revision per attachment, ignores a
+  stale frame and stops the attachment on a frame it cannot accept.
+- `d339773` — a real regression, caught only by the full suite: reading
+  `POST_KIND` in `src/daemon.ts` crossed SL-027's threads seam, because
+  `daemon.ts` is not among the modules allowed to read `threads/`. Rather than
+  widen that allowlist, the three entry-kind spellings now live in
+  `src/entry-kinds.ts`, `threads/`, `wake/` and `conversation-context.ts`
+  re-export the one each owns, and the daemon and renderer read the shared
+  vocabulary without reaching into a tier. `test/structure.test.ts` 19/19.
+
+Gates, seat-run and serial after the fix:
+
+- `biome format .` → 0 errors (6 pre-existing broken-symlink warnings).
+- `npx eslint . --max-warnings 0` → clean.
+- `npx tsc --noEmit` → exit 0.
+- `npx vitest run test/daemon.test.ts test/attach.test.ts test/protocol.test.ts
+  test/render.test.ts test/conversation-context.test.ts` → 497 passed.
+- `npx vitest run` (full) → 4638 passed, 8 failed, 119 files: the known jail
+  baseline (1 `test/room-behind.test.ts` + 7
+  `test/runner/project-context-probe.test.ts` fake-git timeouts). The first full
+  run after the settlement half reported 9, the ninth being the structure
+  regression above; after `d339773` the count is the baseline 8 again.
+- Coverage threshold unrun (the suite exits non-zero on out-of-scope jail
+  artifacts); `just ert` and `just smoke` host-only and unrun.
+
+- PHASE-05 — decided: fix the seam violation by centralising the entry-kind
+  vocabulary in a root module instead of widening the threads allowlist; the
+  allowlist's own comment says "entry kind and data shape only", and widening a
+  structural list is a governance change, not a worker's convenience.
+- PHASE-05 — decided: the seat landed and verified the settlement half after the
+  charter's timeout; the same discipline as PHASE-02, recorded so audit knows
+  which work was seat-verified rather than sub-orchestrator-verified.
+- PHASE-05 — deferred: `test/structure.test.ts` now has an unlisted root module
+  (`entry-kinds.ts`) that is nonetheless root-tier and imports nothing; no
+  allowlist entry is needed because root modules are admitted by tier, but audit
+  should confirm §4.1 reads it that way.
