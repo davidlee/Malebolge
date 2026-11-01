@@ -1039,10 +1039,12 @@ describe("attach --emacs-v1 text framing", () => {
           () => legacy.stdout().includes(TRANSCRIPT_END),
           "the emacs transcript",
         );
-        // The legacy mode prints the same transcript raw on stdout, with the client
-        // notice it keeps there: the framed mode moves that notice to stderr.
-        expect(legacy.stdout()).toBe(`[status] connected\n${texts.join("")}`);
-        expect(framed.stderr()).toContain("[status] connected");
+        // The legacy mode prints on stdout exactly the text the framed mode sends as
+        // `text` records — the client's own notices included, so an operator sees the
+        // same transcript either way.
+        expect(legacy.stdout()).toBe(texts.join(""));
+        expect(texts[0]).toBe("[status] connected\n");
+        expect(framed.stderr()).not.toContain("[status] connected");
       } finally {
         await legacy.kill();
         legacyFake.destroy();
@@ -1053,7 +1055,7 @@ describe("attach --emacs-v1 text framing", () => {
     }
   });
 
-  it("says a refused attach on stderr, leaving only the hello record on stdout", async () => {
+  it("says a refused attach on stderr, leaving records alone on stdout", async () => {
     const path = await socketPath();
     const fake = await fakeDaemon(path, (socket) => {
       socket.write(encodeLine({ type: "error", message: "attach: no such conversation 9" }));
@@ -1062,7 +1064,13 @@ describe("attach --emacs-v1 text framing", () => {
     try {
       await waitFor(run, () => run.exited(), "the refusal to stop the executable");
       expect(await run.exit).not.toBe(0);
-      expect(stdoutRecords(run.stdout()).map((record) => record["type"])).toEqual(["hello"]);
+      // stdout stays a record channel: the hello, and the notice that the socket was
+      // connected. The refusal's explanation is a diagnostic, so it is stderr's.
+      expect(stdoutRecords(run.stdout()).map((record) => record["type"])).toEqual([
+        "hello",
+        "text",
+      ]);
+      expect(run.stdout()).not.toContain("no such conversation 9");
       expect(run.stderr()).toContain("no such conversation 9");
     } finally {
       await run.kill();

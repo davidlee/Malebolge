@@ -210,7 +210,22 @@ interface AttachState {
   reject: (error: Error) => void;
 }
 
+/**
+ * A notice the operator reads as part of the transcript: `[status] connected`, a frame
+ * this client refused, and the like. On stdout, so it reaches the transcript the same
+ * way `--emacs` does; in the framed mode it travels as one `text` record, which keeps
+ * stdout a record channel (design sec-queue-view).
+ */
 function notice(state: AttachState, text: string): void {
+  writeText(state, noticeText(state.render, text));
+}
+
+/**
+ * A diagnostic: why this attachment failed or never started. Never transcript text, so
+ * it goes where the caller keeps diagnostics — stderr in the framed mode, where the
+ * client reads it as startup/stop diagnostics rather than parsing it as a record.
+ */
+function diagnose(state: AttachState, text: string): void {
   state.diagnostics.write(noticeText(state.render, text));
 }
 
@@ -247,7 +262,7 @@ function failBeforeAttach(state: AttachState, event: ErrorMessage): void {
   state.diagnostics.write(state.render(event));
   const feature = skewOf(event.message);
   if (feature !== undefined) {
-    notice(state, skewHint(feature));
+    diagnose(state, skewHint(feature));
   }
   refuse(state, event.message);
 }
@@ -307,7 +322,7 @@ function grantFaultOf(
 function failGrant(state: AttachState, lead: string): void {
   const message = `${lead}: this pairing is incompatible; ${skewHint(SL013_V1)}`;
   refuse(state, message);
-  notice(state, message);
+  diagnose(state, message);
 }
 
 /**
@@ -413,7 +428,7 @@ function handleControlFrame(state: AttachState, value: unknown): boolean {
   }
   if (frame === undefined) {
     const message = `the daemon sent a ${type} frame the client cannot accept`;
-    notice(state, message);
+    diagnose(state, message);
     refuse(state, message);
     return true;
   }
@@ -433,7 +448,7 @@ function settle(state: AttachState): void {
     return;
   }
   if (!state.attached && !state.leaving) {
-    notice(state, CLOSED_BEFORE_ATTACH);
+    diagnose(state, CLOSED_BEFORE_ATTACH);
     state.reject(new NotAttachedError(CLOSED_BEFORE_ATTACH));
     return;
   }
@@ -449,7 +464,7 @@ function wire(state: AttachState): void {
       }
     },
     malformed: () => {
-      notice(state, MALFORMED_LINE);
+      diagnose(state, MALFORMED_LINE);
     },
     close: () => {
       settle(state);
@@ -596,5 +611,9 @@ export async function attach(
     stopGrantWait(state);
     lines.close();
   }
-  notice(state, "detached");
+  // A refused or failed attach has said why already, and its stdout must stay the
+  // records of what did happen; a connection that ended without a failure detached.
+  if (state.failure === undefined) {
+    notice(state, "detached");
+  }
 }

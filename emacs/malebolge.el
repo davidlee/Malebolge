@@ -723,9 +723,10 @@ channel at all."
       (cons process stderr))))
 
 (defun malebolge--stderr-text ()
-  "The client's standard error so far, as diagnostics text.
-Controls are shown, never interpreted.  Empty when the client wrote
-nothing, or when this attachment has no stderr pipe."
+  "The client's standard error so far, as raw text.
+Empty when the client wrote nothing, or when this attachment has no
+stderr pipe.  It is escaped line by line where it is shown, so the
+lines stay separate."
   (let* ((stderr (malebolge--state :stderr))
          (buffer (and (processp stderr) (process-buffer stderr))))
     (when (and (processp stderr) (process-live-p stderr))
@@ -735,8 +736,7 @@ nothing, or when this attachment has no stderr pipe."
     (if (not (buffer-live-p buffer))
         ""
       (with-current-buffer buffer
-        (malebolge--escape (buffer-substring-no-properties
-                            (point-min) (point-max)))))))
+        (buffer-substring-no-properties (point-min) (point-max))))))
 
 (defun malebolge--startup-diagnostics ()
   "What the client said instead of a hello record: stdout, then stderr."
@@ -747,8 +747,8 @@ nothing, or when this attachment has no stderr pipe."
           (t (concat out "\n" err)))))
 
 (defun malebolge--diagnostic-lines (text)
-  "Diagnostic transcript lines for TEXT, prefixed once per line."
-  (mapcar (lambda (line) (concat "  " line))
+  "Diagnostic transcript lines for TEXT, escaped and prefixed once per line."
+  (mapcar (lambda (line) (concat "  " (malebolge--escape line)))
           (split-string (string-trim text) "\n" t)))
 
 (defun malebolge--client-said-lines ()
