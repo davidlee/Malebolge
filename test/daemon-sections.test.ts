@@ -69,17 +69,35 @@ const skill: Skill = {
 
 const keysOf = (entry: unknown): string[] => (isRecord(entry) ? Object.keys(entry) : []);
 
+/** The cwd sections the prompts `entries` recorded: the lines, none where a prompt carried none. */
+const cwdIn = (entries: readonly unknown[]): unknown[] =>
+  entries.flatMap((entry) => (isRecord(entry) && "cwd" in entry ? [entry["cwd"]] : []));
+
 describe("cwdExtension", () => {
   it("is one untagged section, worded as pi states it", async () => {
-    const sections = cwdExtension.sections ?? [];
+    const sections = cwdExtension().sections ?? [];
     expect(sections.map(({ key, tag }) => [key, tag])).toEqual([["cwd", false]]);
-    const test = await openTestHarness([cwdExtension]);
+    const test = await openTestHarness([cwdExtension()]);
     await test.root.configure({ cwd: "/work" }, context);
     expect(await systemPromptSections(test)).toEqual([{ cwd: "Current working directory: /work" }]);
   });
 
-  it("renders no section when the conversation has no cwd", async () => {
-    const test = await openTestHarness([cwdExtension]);
+  it("states an injected cwd in place of the conversation's, the agent's when none is injected", async () => {
+    // Built with a fixed cwd: the section states it though the agent stores another.
+    const fixed = await openTestHarness([cwdExtension("/room/home")]);
+    await fixed.root.configure({ cwd: "/work" }, context);
+    expect(await systemPromptSections(fixed)).toEqual([
+      { cwd: "Current working directory: /room/home" },
+    ]);
+
+    // Built with none: the conversation agent's cwd, as the host renders it.
+    const own = await openTestHarness([cwdExtension()]);
+    await own.root.configure({ cwd: "/work" }, context);
+    expect(await systemPromptSections(own)).toEqual([{ cwd: "Current working directory: /work" }]);
+  });
+
+  it("renders no section when the conversation has no cwd and none is injected", async () => {
+    const test = await openTestHarness([cwdExtension()]);
     expect(await systemPromptSections(test)).toEqual([]);
   });
 });
@@ -235,12 +253,39 @@ describe("daemon system prompt sections", () => {
   });
 });
 
-/** The parts a test daemon builds; the mail extension exists only where the profile allows it. */
-const partsOf = (profile: DaemonParts["profile"]): DaemonParts => ({
+describe("the room's fixed cwd in the prompt (SL-013 sec-room-cwd)", () => {
+  it("room: states the room home though the conversation stores another cwd, the host its own agent cwd", async () => {
+    const room = await openFauxHarness(new MemoryStorage(), {
+      extensions: daemonExtensions(partsOf("room", "/room/home")),
+    });
+    await room.root.configure({ cwd: "/work" }, context);
+    const entries = await systemPromptSections(room);
+    const keys = entries.flatMap(keysOf);
+    // The room's real order: cwd still sits before the conversation line.
+    expect(keys).toContain("cwd");
+    expect(keys).toContain("conversation");
+    expect(keys.indexOf("cwd")).toBeLessThan(keys.indexOf("conversation"));
+    expect(cwdIn(entries)).toEqual(["Current working directory: /room/home"]);
+
+    // The same stored cwd on the host: the conversation agent's cwd, as before.
+    const host = await openFauxHarness(new MemoryStorage(), {
+      extensions: daemonExtensions(partsOf("host")),
+    });
+    await host.root.configure({ cwd: "/work" }, context);
+    expect(cwdIn(await systemPromptSections(host))).toEqual(["Current working directory: /work"]);
+  });
+});
+
+/**
+ * The parts a test daemon builds; the mail extension exists only where the profile allows it,
+ * and `fixedCwd` only where the profile has one to inject (the room's home).
+ */
+const partsOf = (profile: DaemonParts["profile"], fixedCwd?: string): DaemonParts => ({
   personaFiles: () => [],
   projectContext: undefined,
   skills: [],
   profile,
+  ...(fixedCwd === undefined ? {} : { fixedCwd }),
   tasks: defineExtension({ name: "tasks" }),
   threads: defineExtension({ name: "threads" }),
   bookmarks: bookmarksPart(),

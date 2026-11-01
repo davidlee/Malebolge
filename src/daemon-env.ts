@@ -123,23 +123,28 @@ export async function readRoomContext(
 
 /**
  * One conversation's environment: its cwd and the variables its tools run with.
- * The agent's cwd wins, the daemon's is the only fallback (DEC-022); the index
- * read is the one `contextOf` makes, and a failed read is the caller's error,
- * never an empty context.
+ * `cwd` is the profile's effective one, always: on the host the conversation's
+ * stored cwd, or the launch dir when it stores none (DEC-022); on the room its
+ * home. A stored cwd stays inspectable but is not the room's execution directory
+ * (design sec-room-cwd). The index read is the one `contextOf` makes, and a failed
+ * read is the caller's error, never an empty context.
  */
 async function conversationEnv(
   profile: Profile,
-  defaultCwd: string,
+  cwd: string,
   target: EnvTarget,
 ): Promise<{ cwd: string; vars: Record<string, string> }> {
-  const cwd = target.cwd ?? defaultCwd;
   const conversation = await contextOf(target.read, target.conversationId);
   return { cwd, vars: conversationVars(profile, cwd, conversation) };
 }
 
 const hostEnv = (execution: HostExecution): DaemonEnv => ({
   env: async (target): Promise<ExecutionEnv> => {
-    const { cwd, vars } = await conversationEnv(execution.profile, execution.cwd, target);
+    const { cwd, vars } = await conversationEnv(
+      execution.profile,
+      target.cwd ?? execution.cwd,
+      target,
+    );
     return new NodeExecutionEnv({ cwd, shellEnv: vars });
   },
   cwd: execution.cwd,

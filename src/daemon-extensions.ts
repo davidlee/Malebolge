@@ -21,6 +21,12 @@ export interface DaemonParts {
   projectContext: string | undefined;
   skills: readonly Skill[];
   profile: Profile;
+  /**
+   * The profile's fixed cwd, where it has one: the room's home, where its tools run and
+   * its cwd section states it, whatever the conversation stores. Absent on the host,
+   * whose cwd section renders the conversation's agent cwd.
+   */
+  fixedCwd?: string;
   /** The room's `tasks` extension (wakes); the host never installs it (W10). */
   tasks: Extension;
   /** The room's `threads` extension; the host never installs it (W10). */
@@ -38,7 +44,7 @@ const builders = (parts: DaemonParts): ReadonlyMap<string, () => Extension> => {
     ["mail-persona", (): Extension => personaExtension("mail-persona", parts.personaFiles("mail"))],
     ["project_context", (): Extension => projectContextExtension(parts.projectContext)],
     ["skills", (): Extension => skillsExtension(parts.skills)],
-    ["cwd", (): Extension => cwdExtension],
+    ["cwd", (): Extension => cwdExtension(parts.fixedCwd)],
     ["conversation", (): Extension => conversationExtension],
     ["coding-tools", (): Extension => CodingTools],
     ["grep", (): Extension => grepExtension],
@@ -66,10 +72,11 @@ const build = (byName: ReadonlyMap<string, () => Extension>, name: string): Exte
   return builder();
 };
 
-// Scope: persona, project context and skills are per profile; `cwd` is per
-// conversation. Accepted inconsistency (research X-6, DEC-080): a conversation created with
-// another `cwd` states that directory and runs its tools there, while its
-// project context was read once from the daemon's directory.
+// Scope: persona, project context and skills are per profile. On the host, `cwd` is
+// per conversation: a conversation created with another `cwd` states that directory
+// and runs its tools in it. On the room the cwd section states the room home, where
+// the tools run whatever the conversation stores (design sec-room-cwd), and its
+// project context was read once from that home at startup.
 export const daemonExtensions = (parts: DaemonParts): Extension[] => {
   const byName = builders(parts);
   const names = allowedNames(parts.profile);

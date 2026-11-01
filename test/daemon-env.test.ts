@@ -24,7 +24,7 @@ import {
 } from "@earendil-works/pi-env";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Execution, Profile } from "../src/config.ts";
-import { topicInit } from "../src/conversations.ts";
+import { conversations, topicInit } from "../src/conversations.ts";
 import { context } from "../src/context.ts";
 import {
   type DaemonEnv,
@@ -44,7 +44,7 @@ import {
 import { FETCH_LIMITS, HEAD_LIMITS } from "../src/room/source-reader.ts";
 import { registryOf } from "../src/registry.ts";
 import { openSession, type SessionOptions } from "../src/session.ts";
-import { IndexDocument } from "../src/topics.ts";
+import { IndexDocument, writeTopicRecord } from "../src/topics.ts";
 import { tempDir } from "./fixtures.ts";
 import {
   callThenAnswer,
@@ -53,7 +53,9 @@ import {
   FAUX_CATALOG,
   FAUX_MODEL,
   fauxModels,
+  indexOf,
   openTestHarness,
+  startThread,
   type TestHarness,
   textOf,
   toolResults,
@@ -319,13 +321,13 @@ async function expectInheritedTopicMasked(environment: DaemonEnv): Promise<void>
 }
 
 /** `environment`'s env build rejects with `bug`: a failed index read is never an empty context. */
-async function expectFailedRead(environment: DaemonEnv, bug: Error): Promise<void> {
+async function expectFailedRead(environment: DaemonEnv, bug: Error, cwd?: string): Promise<void> {
   const read: EnvTarget["read"] = {
     snapshot: () => Promise.reject(bug),
     snapshotAsOf: () => Promise.reject(bug),
   };
 
-  await expect(environment.env({ ...envTarget(), read }, context)).rejects.toBe(bug);
+  await expect(environment.env({ ...envTarget(cwd), read }, context)).rejects.toBe(bug);
 }
 
 /** `environment`'s conversation's topic reaches its tools; a per-exec `env` wins over it. */
@@ -435,6 +437,15 @@ describe("host conversation env (SL-004 design sec-3)", () => {
     await expectFailedRead(await hostAt(), new TypeError("bug"));
   });
 
+  it("host: a conversation with no stored cwd falls back to the launch dir, SATAN_CWD too", async () => {
+    const host = await hostAt();
+
+    const env = await built(host, envTarget());
+
+    expect(env.cwd).toBe(host.cwd);
+    expect(await printed(env, ["printenv", "SATAN_CWD"])).toBe(host.cwd);
+  });
+
   it("host: an exec's own env wins over the conversation's", async () => {
     await expectPerExecEnvWins(await hostAt());
   });
@@ -471,16 +482,82 @@ describe("room conversation env (SL-004 design sec-3)", () => {
     }
   });
 
-  it("room: the agent's cwd wins over the room user's home", async () => {
+  it("room: the room user's home is the cwd and SATAN_CWD, though the conversation stores another", async () => {
     const room = await roomAt();
-    // A real directory: the daemon execs in this cwd, so it must exist (DEC-022).
+    // A real directory other than the home: the stored value, not the effective cwd.
     const elsewhere = await fixture.dir();
 
     const env = await built(room, envTarget(elsewhere));
 
-    expect(env.cwd).toBe(elsewhere);
-    expect(env.cwd).not.toBe(room.cwd);
-    expect(await printed(env, ["printenv", "SATAN_CWD"])).toBe(elsewhere);
+    expect(env.cwd).toBe(room.cwd);
+    expect(env.cwd).not.toBe(elsewhere);
+    expect(await printed(env, ["printenv", "SATAN_CWD"])).toBe(room.cwd);
+    // A real exec in the room's daemon, not only the env's report of it.
+    expect(await printed(env, ["pwd"])).toBe(room.cwd);
+  });
+
+  it("room: a turn in a conversation whose stored cwd differs runs at the home, the stored value kept", async () => {
+    const room = await roomAt();
+    const stored = await fixture.dir();
+    const test = await openTestHarness([CodingTools], undefined, room.env);
+    closing(test.harness);
+    // A conversation created the daemon's way: its stored cwd is the topic's directory.
+    const api = conversations(test, { model: FAUX_MODEL, cwd: room.cwd }, "room", FAUX_CATALOG);
+    await api.setTopic({ name: "work", cwd: stored });
+    const conversation = await api.open({ kind: "topic", name: "work", new: true });
+
+    const text = await bashTurn(test, "pwd; printenv SATAN_CWD", conversation);
+
+    expect(text.trim().split("\n")).toEqual([room.cwd, room.cwd]);
+    expect(text).not.toContain(stored);
+    // EX-2: the stored cwd stays inspectable, never rewritten — the record and the index.
+    expect((await conversation.agent(context)).cwd).toBe(stored);
+    expect((await indexOf(test.harness)).topics["work"]?.cwd).toBe(stored);
+  });
+
+  it("room: a thread child whose stored cwd differs runs at the home too", async () => {
+    const room = await roomAt();
+    const stored = await fixture.dir();
+    const test = await openTestHarness([CodingTools], undefined, room.env);
+    closing(test.harness);
+    const thread = await startThread(test.harness, test.root, "helper", "room");
+    await thread.configure({ cwd: stored }, context);
+
+    const text = await bashTurn(test, "pwd; printenv SATAN_CWD", thread);
+
+    expect(text.trim().split("\n")).toEqual([room.cwd, room.cwd]);
+    expect((await thread.agent(context)).cwd).toBe(stored);
+  });
+
+  it("room: the one env hook every turn kind builds through ignores the stored cwd", async () => {
+    const room = await roomAt();
+    const stored = await fixture.dir();
+    const test = await openTestHarness([], undefined);
+    closing(test.harness);
+    // An index whose topic record carries its own directory: the entry the build reads.
+    await writeTopicRecord(test.harness, "work", { cwd: stored });
+    const inTopic = await createConversation(
+      test.harness,
+      topicInit("room", "work", FAUX_CATALOG, FAUX_MODEL),
+    );
+    const inTopicTarget: EnvTarget = {
+      conversationId: inTopic.id,
+      cwd: stored,
+      read: test.harness,
+    };
+
+    // What this proves: no cwd at all, a stored cwd, and a conversation whose index entry's
+    // topic carries another directory each get the home from the one hook. Bridge and wake
+    // turns are not driven here: both reach this same SessionOptions["env"] hook, whose
+    // behaviour is therefore what they get.
+    for (const target of [envTarget(), envTarget(stored), inTopicTarget]) {
+      const env = await built(room, target);
+      expect(env.cwd).toBe(room.cwd);
+      expect(await printed(env, ["printenv", "SATAN_CWD"])).toBe(room.cwd);
+    }
+    // The index was read all the same: that topic is known, its directory not the effective one.
+    const env = await built(room, inTopicTarget);
+    expect(await printed(env, ["printenv", "SATAN_TOPIC"])).toBe("work");
   });
 
   it("room: an inherited SATAN_TOPIC is masked, printed empty rather than absent", async () => {
@@ -489,6 +566,12 @@ describe("room conversation env (SL-004 design sec-3)", () => {
 
   it("room: a failed index read fails the env build, never an empty context", async () => {
     await expectFailedRead(await roomAt(), new TypeError("bug"));
+  });
+
+  it("room: a failed index read fails the env build even when the target stores a cwd", async () => {
+    const room = await roomAt();
+
+    await expectFailedRead(room, new TypeError("bug"), await fixture.dir());
   });
 
   it("room: an exec's own env wins over the conversation's", async () => {

@@ -221,6 +221,8 @@ const bookmarksPart = (dir: string | undefined, now: () => number): Extension =>
 /** The registry the daemon installs: the profile's catalogue, bookmarks and mail. */
 const daemonRegistry = (
   config: Config,
+  /** The environment's cwd: the launch dir on the host, the room user's home on the room. */
+  cwd: string,
   parts: {
     projectContext: string | undefined;
     skills: readonly Skill[];
@@ -238,6 +240,8 @@ const daemonRegistry = (
       projectContext: parts.projectContext,
       skills: parts.skills,
       profile: config.execution.profile,
+      // The room states its home, where its tools run; the host states the conversation's own.
+      ...(config.execution.profile === "room" ? { fixedCwd: cwd } : {}),
       tasks: tasksExtension(parts.wakes.deps, parts.task),
       threads: parts.threads,
       bookmarks: bookmarksPart(config.bookmarkBackups, now),
@@ -354,6 +358,7 @@ export async function startDaemon(config: Config, deps: StartDeps): Promise<Daem
   const postTaskDef = postTask(threads.deps);
   const registry = daemonRegistry(
     config,
+    environment.cwd,
     { projectContext, skills, wakes, task, threads: threadsExtension(threads.deps, postTaskDef) },
     now,
     log,
