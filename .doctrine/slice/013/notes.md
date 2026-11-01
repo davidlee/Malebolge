@@ -68,3 +68,68 @@ harness and Emacs test of negotiation, loss of acknowledgement, same-id retry,
 withdrawal recovery and process shutdown; cwd governance reconciliation is
 still required before implementation. Doctrine continued to mark RV-032 stale
 after the changed design and selector set, even after `review prime`.
+
+## Implementation run
+
+2026-11-01: operator requested super-orchestrator for SL-013 with Quotient
+workers, then explicitly selected Terra sub-orchestrators. This authorizes the
+planned implementation run; do not begin audit. Use the main worktree, fresh
+Terra charters of one or two phases, and Quotient pi workers for phase work.
+The user-land copies are `~/.codex/skills/super-orchestrator`,
+`~/.codex/skills/pi-orchestrate`; the former includes
+`references/sub-orchestrator.md`. Claude-specific spawn/model names are
+superseded by the operator's Terra instruction and Codex collaboration tools.
+
+Preflight baseline at HEAD a2cdbad:
+
+- Design locked at revision 112; RV-032 concluded/current; seven phase sheets
+  materialised; research baseline current. PHASE-01 must reconcile DEC-022
+  and SATAN DEC-104/107 before implementation while preserving CON-005 and
+  leaving ISS-008 open. No phase completed yet.
+- Host gate: `nix develop -c just check`; also run `nix develop -c just ert`
+  and `nix develop -c just smoke`. The inherited host PATH lacks biome.
+- Read and write Quotient forms run Node 24.21.0, npm/npx, just, biome,
+  Emacs 31.1, guarded git, timeout; network HEAD to example.com succeeds.
+  Read form is read-only as intended; write form create/remove probe passed.
+- Worker `fmt-check`, lint, typecheck, smoke passed. Worker `test` revealed
+  missing flock in test/room-behind.test.ts. A minimal flake.nix proposal adds
+  util-linux to both forms; operator approval of rebuilt forms is pending.
+  SSH is also absent; no gate dependency on it has yet been established.
+- Host format, lint, typecheck and smoke passed. Host full tests failed
+  3/4463: two project-context no-parent-git assertions see sandbox /tmp/.git;
+  runner/env listFiles ignores assertion also fails. Record as baseline
+  failures, do not weaken guards or repair unrelated code.
+- Both full ERT runs: 107/141 passed; 34 mail tests fail on APIs absent from
+  clean mail source but expected by pre-existing dirty mail test additions.
+  Leave test/malebolge-mail-ert.el and emacs/malebolge-mail.el untouched.
+- Initial host and worker test runs shared coverage/.tmp and collided; the
+  worker coverage ENOENT is invalid evidence of an independent defect. Run
+  coverage-producing gates serially. Host serial rerun still exits 1.
+- Baseline logs: `.doctrine/state/sl013-preflight-host/` (including serial
+  host test rerun), `.doctrine/state/sl013-preflight-*.log` (worker).
+- CLAUDE_CODE_DISABLE_BACKGROUND_TASKS and MAX_SUBAGENT_SPAWN_DEPTH unset;
+  these Claude controls do not govern Codex collaboration. Codex agents run
+  asynchronously; root retains the user channel. Managed approvals remain
+  in force, including .git and writes outside the workspace.
+- Pre-existing dirty paths: .codex/config.toml; test/malebolge-mail-ert.el;
+  untracked IDE-011/012 and ISS-009 records/aliases;
+  .doctrine/memory/items/mem_01a1917efa3e79e082e152d539fd84aa/;
+  .doctrine/slice/013/research/. Preserve all; commit explicit owned paths only.
+
+### Quotient passes
+
+- Read preflight run-20261101T055641893Z-2-ca8b8d8c32a1: complete,
+  $0.001414. Incorrectly treated expected read-only form as a write blocker;
+  write probe corrected that.
+- Write preflight run-20261101T055646436Z-3-b961879f9deb: complete,
+  $0.008695. Ran each gate; identified missing flock and existing mail ERT
+  failures. Coverage error must be assessed against simultaneous host run.
+- Form edit run-20261101T055851830Z-7-abe89561010a: complete, $0.003681.
+  Only flake.nix changed; build/approval/reprobe remain seat responsibilities.
+
+## Autonomy log
+
+- Preflight — decided: install verbatim orchestration skill copies plus the
+  sub-orchestrator reference in Codex user-land; use Terra per user direction.
+- Preflight — escalated: approve rebuilt read/write forms adding util-linux
+  for flock, as required by the super-orchestrator skill's form gate.
