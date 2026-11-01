@@ -162,3 +162,13 @@ from scope. Do not run two Vitest coverage gates simultaneously.
 
 - Preflight — decided: activate exactly the approved read/write identities
   after the operator's `yes`; re-probe immediately, retain confinement.
+
+### Form reprobe complete
+
+Approved read reprobe run-20261101T060646283Z-10-d3e570f18359 completed
+($0.000953), flock available and root read-only. Approved write reprobe
+run-20261101T060644652Z-9-f3021f194de1 completed ($0.007803): write probe
+passed; format, lint, typecheck, full 4463-test Vitest gate and smoke passed.
+ERT has exactly the known 34 mail failures. Logs are
+`.doctrine/state/sl013-approved-*.log`. Preflight form blocker is resolved.
+No operator-supplied private fixtures are required by the authored plan.
