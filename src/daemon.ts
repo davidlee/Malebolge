@@ -157,6 +157,9 @@ async function submitInput(
   const draft: Extract<ClientMessage, { type: "input" }> = {
     type: "input",
     content: message.content,
+    // The operator's delivery mode is the durable queue's `whenBusy`: without it the store
+    // would record every operator input as a follow-up, whatever the client asked for.
+    ...(message.mode === undefined ? {} : { whenBusy: message.mode }),
     ...(message.requestId === undefined ? {} : { requestId: message.requestId }),
   };
   await state.beforeInput();

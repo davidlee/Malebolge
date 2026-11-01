@@ -3042,14 +3042,9 @@ describe("daemon", () => {
           "human steer",
         ]);
         expect(frame.rows.map((row) => row.actor)).toEqual(["user", "thread", "wake", "user"]);
-        // The daemon's own submission carries no queue mode, so pi-durable queued it as a
-        // follow-up; a producer that asks for a steer is reported as one.
-        expect(frame.rows.map((row) => row.mode)).toEqual([
-          "followUp",
-          "steer",
-          "followUp",
-          "steer",
-        ]);
+        // Every row reports the delivery mode its sender asked for: the operator's steer and
+        // the producer's, and a follow-up where one was asked for.
+        expect(frame.rows.map((row) => row.mode)).toEqual(["steer", "steer", "followUp", "steer"]);
 
         // Every row is a submission the store still reports as queued, in submission order.
         const inspection = await test.harness.inspect(context);
@@ -3065,6 +3060,38 @@ describe("daemon", () => {
         expect(inspection.submissions.filter((record) => record.status === "queued")).toHaveLength(
           frame.rows.length + 1,
         );
+      } finally {
+        busy.release(); // a failed assertion must not strand the held run
+      }
+    });
+
+    it("queues an operator's steer as a steer, and a follow-up as a follow-up", async () => {
+      await start();
+      const busy = await busyAttach();
+      const { client } = busy;
+      try {
+        // The operator's delivery mode is a promise to the operator: a steer the client sent
+        // and a row the store called a follow-up would be two different promises.
+        for (const mode of ["steer", "followUp"] as const) {
+          client.send({
+            type: "input",
+            content: mode,
+            mode,
+            requestId: requestIdFor({ content: mode, mode }),
+          });
+        }
+        // A legacy input names no mode, so the store's own default answers for it.
+        client.send({
+          type: "input",
+          content: "plain",
+          requestId: requestIdFor({ content: "plain" }),
+        });
+        const frame = await queueAwaiting(client, (candidate) => candidate.rows.length === 3);
+        expect(frame.rows.map((row) => [row.text, row.mode])).toEqual([
+          ["steer", "steer"],
+          ["followUp", "followUp"],
+          ["plain", "followUp"],
+        ]);
       } finally {
         busy.release(); // a failed assertion must not strand the held run
       }
