@@ -32,11 +32,12 @@ Doctrine records and the config fix are uncommitted. No project gate was run.
 
 ## Harvest
 <!-- single-copy: updated in place each harvest; ids only, never restated content -->
-fresh-as-of: 2026-11-01 · PHASE-02 · 6f561af
+fresh-as-of: 2026-11-01 · PHASE-03 · da67de5
 
 ### Produced
 
-- SL-013 — topic-first Emacs and CLI help design in progress.
+- SL-013 — topic-first Emacs and CLI help design; PHASE-01–03 landed
+  (`6f561af`, `daeaa73`, `da67de5`).
 - IDE-011 — human-readable conversation labels.
 - IDE-012 — pi-durable capability audit.
 
@@ -332,3 +333,114 @@ import), confirmed the baseline by fresh export, committed, and transitioned.
   reproducing them from `git archive HEAD`; do not weaken or skip the tests.
 - PHASE-02 — deferred: the DEC-053 coverage threshold cannot be evaluated while
   the suite fails on out-of-scope jail artifacts; record as unrun for audit.
+
+### PHASE-03 pi continuation preflight
+
+2026-11-01: same jail, same seat shape as PHASE-02 — native pi workers, one
+cwd (`/workspace/malebolge`), no worktrees, no `nix`, no `emacs`. PHASE-01 and
+PHASE-02 are landed (`daeaa73`, `8e508f3`); PHASE-03 was `planned` and is now
+in progress. Time-boxed charter because the PHASE-02 charter burned its whole
+budget before committing: commit each green increment instead of holding one
+large diff.
+
+Read before coding: design `sec-room-cwd` (whole) and the
+`src/conversation-context.ts` / `src/cwd.ts` / `src/daemon-env.ts` /
+`src/daemon-extensions.ts` / `src/daemon-start.ts` bullets in `sec-code-impact`;
+plan PHASE-03 EN-1/2, EX-1/2, VT-1/2; the runtime sheet
+`.doctrine/state/slice/013/phases/phase-03.md` refreshed by hand from
+`/phase-plan`.
+
+The one pre-existing foreign set is unchanged and untouchable:
+`.codex/config.toml`, `test/malebolge-mail-ert.el`, untracked IDE-011, IDE-012,
+ISS-009, `mem_01a1917e…`, `.doctrine/slice/013/research/`.
+
+### PHASE-03 landed
+
+Landed at `da67de5` (`feat(sl-013): room tools and prompt state the room home
+cwd`), six files: `src/cwd.ts`, `src/daemon-extensions.ts`, `src/daemon-env.ts`,
+`src/daemon-start.ts`, `test/daemon-env.test.ts`, `test/daemon-sections.test.ts`.
+
+Shape: `cwdExtension` became a factory `(fixed?: string)` whose section renders
+`fixed ?? agent.cwd`; `DaemonParts` gained the optional `fixedCwd`, set by
+`daemonRegistry` only when the profile is `room`; `conversationEnv` now takes an
+already-resolved effective cwd, so the host call site keeps
+`target.cwd ?? execution.cwd` and the room call site passes the home, and
+`SATAN_CWD` follows that same value. `src/conversations.ts` was not touched —
+stored topic and conversation cwds keep being written and stay inspectable.
+
+Gates, in this jail, run serially by the seat:
+
+- `biome format .` → exit 0, 0 errors, the same 6 pre-existing broken-symlink
+  warnings as PHASE-02 (`.quotient/forms/{read,write}`, `.quotient/result-*`,
+  `.doctrine/state/slice/012/scratch/sym/...`). `npx biome` cannot run here
+  (its platform binary is missing from `node_modules`); use the PATH `biome`.
+- `npx eslint . --max-warnings 0` → clean, 0 errors.
+- `npx tsc --noEmit` → exit 0.
+- `npx vitest run test/daemon-env.test.ts test/daemon-sections.test.ts` →
+  57 passed (was 49 passed + 8 red before the implementation).
+- `npx vitest run test/conversation-context.test.ts test/conversations.test.ts
+  test/daemon-start.test.ts` → 97 passed, the neighbours untouched.
+- `npx vitest run` (full) → 4551 passed, 8 failed, 119 files. The 8 are the
+  established jail baseline: `test/room-behind.test.ts` (1) and
+  `test/runner/project-context-probe.test.ts` (7) fake-git timeout cases. The
+  two files alone reproduce exactly 8 failed / 28 passed, the same counts the
+  PHASE-02 pristine `git archive HEAD` export produced. Note the split: the
+  PHASE-02 prose said 6 room-behind + 2 probe; the actual set is 1 + 7. Same
+  eight tests, same two files, so the baseline conclusion stands and only the
+  prose was wrong.
+- Coverage threshold (`lines >= 85`, DEC-053): **unrun, not passed** — vitest
+  emits no table while the suite exits non-zero on the out-of-scope failures.
+- `just ert` / `just smoke`: host-only (`emacs` absent), unrun. PHASE-06/07 owe
+  them.
+
+Verification map:
+
+- VT-1 `test/daemon-env.test.ts` (keywords `SATAN_CWD`, `room`, `cwd`):
+  the superseded "room: the agent's cwd wins over the room user's home" became
+  "the room user's home is the cwd and SATAN_CWD, though the conversation
+  stores another" (env.cwd, `printenv SATAN_CWD`, a real `pwd` in the room);
+  a real turn in a topic conversation whose stored cwd differs, asserting the
+  printed cwd/`SATAN_CWD`, then the agent record and the index topic record
+  still hold the stored directory (EX-2 metadata preservation); a real
+  `startThread` child configured with a differing cwd running at the home; the
+  one-hook case over targets with no cwd, a stored cwd and an index topic with
+  another directory; the room index-read failure with a stored cwd; and the
+  host undefined-cwd → launch-dir fallback with `SATAN_CWD`. The existing host
+  override test and `expectOwnConversations` for both profiles still pass
+  unchanged.
+- VT-2 `test/daemon-sections.test.ts` (keywords `cwd`, `room`): the factory
+  renders an injected cwd over the agent's, the agent's cwd when none is
+  injected, and no section when neither exists; the room parts render
+  `Current working directory: /room/home` for a conversation storing `/work`
+  with `cwd` still before `conversation` in the room's order, while the host
+  parts with the same stored cwd render `/work`.
+
+Turn-kind note for EX-1, recorded rather than claimed: interactive and thread
+turns are driven as real turns above. Wake and bridge turns were *not* driven
+separately; both submit into an existing conversation and reach the same single
+`SessionOptions["env"]` hook, whose room arm now ignores `target.cwd` entirely,
+so they inherit the tested behaviour. The test carries that statement in a
+comment so no future reader mistakes it for coverage.
+
+Run accounting: one native pi test worker (wrote VT-1/VT-2, observed 8 red,
+`npx tsc` errors from the not-yet-existing factory) and one implementation
+worker (four `src/` files, one pass, tests green). The seat re-ran every gate,
+read both diffs, kept the room env construction and the cwd section in its own
+hands for review, committed the single green increment, and transitioned the
+phase.
+
+- PHASE-03 — decided: replace the one room assertion the design supersedes
+  ("the agent's cwd wins") rather than layering a second test beside it; every
+  other existing guard and matcher stayed intact.
+- PHASE-03 — decided: `fixedCwd` is a `DaemonParts` field set only for the room,
+  because the cwd section must be injected at daemon construction and must not
+  read `agent.cwd` in room mode; the host passes nothing and keeps rendering
+  the conversation agent cwd.
+- PHASE-03 — decided: `conversationEnv` takes the resolved cwd instead of
+  resolving it, so each profile's rule is visible at its own call site and the
+  host path reads exactly as before.
+- PHASE-03 — accepted, not tested separately: wake and bridge turns inherit the
+  tested room hook; see the turn-kind note above. Revisit only if a future
+  phase changes how those turns build their env target.
+- PHASE-03 — corrected: the jail baseline split is 1 room-behind + 7
+  project-context-probe, not 6 + 2 as PHASE-02's prose recorded.
