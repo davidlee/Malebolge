@@ -917,3 +917,89 @@ rewrite history:
 - PHASE-06 — escalated: which recovery, if any, is the operator's decision; the
   slice continues either way, and audit must know the mail baseline moved from
   "dirty test additions" to "committed at 9518f0a".
+
+### PHASE-06 half B landed (topic-first, steer/follow-up, host context)
+
+Landed at `2e20e9c`, in the operator's direction through two native pi workers
+disjointly chartered (Lisp: `emacs/malebolge.el` + `test/malebolge-ert.el`;
+smoke: `test/emacs-attach-smoke.ts`), neither committing — the orchestrator owns
+the index. PHASE-06 stays `in_progress`: this jail has no `emacs`, so nothing
+Lisp-side has been executed, and VT-1/VT-2 are authored, not claimed.
+
+What landed:
+
+- Topic-first chooser. `C-u M-x malebolge-attach` asks the topic, each name
+  annotated with its model and toolset through completion metadata (the
+  candidates stay the plain names), plus one create action; a second prompt
+  offers open latest, choose a conversation, create a conversation, edit the
+  model, edit the toolset. `default` offers conversation actions only.
+- One topic write path: `malebolge--set-topic` takes `nil` (leave absent),
+  `none` (clear) or a value per field, so a create sends one `--set-topic` and
+  an edit sends one field with the other absent. `malebolge-set-topic-model` is
+  now a thin wrapper over the edit-model action.
+- `C-c C-c` submits a steer, `C-c C-f` a follow-up, in both maps; the frame
+  carries `mode` and the attachment's three-way `hostContext` (`absent` key
+  omitted, `null` for a cleared context, a string otherwise) through the same
+  nonce-and-digest request id, so a mode-only or context-only change mints a
+  fresh id.
+- Host context is attachment state (`:context`), seeded from the invoking
+  buffer's `default-directory` when it is absolute, existing and local; a remote
+  or missing origin starts `absent`. `C-c C-d` chooses a local directory and
+  `C-u C-c C-d` clears it; the draft header is `(:eval ...)` over that state, so
+  attach, change and clear all refresh it. Nothing is sent by navigation. A
+  path over 4096 UTF-8 bytes is refused before anything reaches the wire.
+- Per-mode headers: the draft no longer advertises `C-c C-e`; both name
+  `C-c C-c` steer and `C-c C-f` follow-up, and `malebolge-help` matches.
+
+Deliberate test updates (the design supersedes the interim shape; no bound or
+negative control was weakened): the smoke's checks 4 and 5 drove the
+conversation-first prompt order and are rewritten for topic-first (checks 4 and
+5 now assert two listing frames and one, respectively); the ERT picker tests
+renamed with them; `C-c C-d` left the transplant's comint-remap list because it
+is the context command now.
+
+Gates run here, all green: `biome format .` (only pre-existing FIFO
+`internalError`s under `.doctrine/state/slice/012` and `.quotient/`),
+`eslint . --max-warnings 0`, `tsc --noEmit`, `vitest run` (**4646 tests, 4638
+passed — the eight known jail-only failures**: 1 `room-behind`, 7
+`project-context-probe`), `/tmp/elcheck.mjs` and `/tmp/elvars.mjs` over both
+Lisp files. Coverage remains unrun (the suite exits non-zero on those eight).
+
+Owed to the host, at `2e20e9c`:
+
+- `just ert` → 111 deftests in `test/malebolge-ert.el` passing with the 34
+  `(mail)` baseline unchanged, and `batch-byte-compile` of `emacs/malebolge.el`
+  silent under `byte-compile-error-on-warn t`.
+- What only a host can prove: the `(:eval ...)` draft header through redisplay;
+  `json-serialize` emitting `null` for `:null` and the `mode`/`hostContext`
+  keys; the real `completing-read` honouring `completion-extra-properties`;
+  `C-c C-f` and `C-u C-c C-d` reaching their commands through
+  `execute-kbd-macro`; and a real daemon accepting the steer/follow-up digest
+  and the `--topic NAME`, `--topic NAME --new`, `--list --topic NAME` and
+  one-write `--set-topic` argv.
+- `just smoke` → nine existing `ok -` lines plus 10-12 (steer mode and origin
+  context, follow-up mode with the same context, a cleared context as JSON
+  `null`).
+
+Read as settled, not silent: "a failed or cancelled switch retains the prior
+attachment and context" is implemented as the draft guard and the prompt
+cancellation both refusing **before** detach — the chooser runs before
+`malebolge--detach-waiting`. A failure of the new client *after* detach is a
+different case and still loses the old attachment, as it did in half A.
+
+### Open (recorded, not filed — backlog writes fail in this jail)
+
+`doctrine backlog new` cannot run here: reserving an id fetches
+`refs/doctrine/reservation/*` and the store's `git-ssh-disabled` wrapper is
+absent. These three were found during half B and await filing outside the jail:
+
+- IMP: bound the Emacs client's `:pending` list and clean entries up after a
+  known placement (design sec-compatibility). Today it is unbounded, and an
+  identical resend after a terminal outcome appends a second entry with the same
+  request id, so one id maps to two tracked entries.
+- IMP: a topic with no conversations drops the operator into an unmatchable
+  conversation prompt; the action prompt's create is the way out, but the dead
+  end should refuse with a way forward instead.
+- IMP: ask the daemon which toolsets a topic write may use rather than keeping
+  `malebolge--toolsets` in the Lisp. The room set is duplicated there today; the
+  daemon's refusal stays the authority, and the drift is recorded in the source.
