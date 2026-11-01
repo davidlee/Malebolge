@@ -1003,3 +1003,37 @@ absent. These three were found during half B and await filing outside the jail:
 - IMP: ask the daemon which toolsets a topic write may use rather than keeping
   `malebolge--toolsets` in the Lisp. The room set is duplicated there today; the
   daemon's refusal stays the authority, and the drift is recorded in the source.
+
+### PHASE-06 closed, host-verified at `a08cab7`
+
+`just ert` — 204 tests, 170 as expected, 34 unexpected, every one of them in
+the pre-existing `(mail)` baseline; `batch-byte-compile` silent under
+`byte-compile-error-on-warn t`. `just smoke` — twelve `ok -` lines, the last
+two being a cleared host context arriving as JSON `null` and a follow-up
+carrying the same origin.
+
+Three defects no reading of the source found; the host found all three:
+
+- `malebolge-test--with-client-choice` bound its internal reply table as
+  `answers`, capturing any caller variable of that name. The two topic-create
+  tests passed their prompt answers through `answers`, so their *prompts*
+  received the client argv alist (`wrong-type-argument stringp ("--topics")`
+  from `string-prefix-p`) and `--choose-topic` never saw a topic chosen. Both
+  stub tables now bind as `malebolge-test--client-replies` and
+  `malebolge-test--prompt-answers`; the create tests are the regression.
+- `malebolge-set-context-takes-a-local-directory-and-sends-nothing` stubbed the
+  prompt with `/tmp/chosen/`, which is not a local directory, so the correct
+  refusal fired. The test now makes a real temporary directory and removes it.
+- Smoke 12: `execute-kbd-macro` redisplays after each command, and a redisplay
+  can leave the selected window's buffer current — the read-only transcript —
+  so the `insert` that followed the context clear hit `*malebolge*` and the
+  script exited 255. The clear is a block of its own now, with the insert and
+  the submit re-entered in the draft. Checks 10 and 11 never showed it because
+  their macro is the last form in the block.
+
+Boundary row: `doctrine slice phase ... completed` auto-binds a `solo` span
+from the phase's start marker to HEAD, which here swept in ISS-010's
+`a3d6a58`/`c68aff9`. Re-recorded deliberately as `d339773..a08cab7`.
+`doctrine slice conformance 13` now exits 0; its 26 undeclared paths are other
+slices' artefacts riding inside *earlier* phase spans plus this slice's own
+`research/` and `notes.md`, which are deliberately not selectors.
