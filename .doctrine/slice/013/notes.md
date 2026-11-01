@@ -225,3 +225,44 @@ or completion is claimed. See disposable handover for continuation.
 
 - PHASE-02 — decided: stop at the operator-requested checkpoint with all edits
   uncommitted; preserve the failing negative control and outstanding gates.
+
+### PHASE-02 pi continuation preflight
+
+2026-11-01: operator directed continuation of SL-013 with native pi workers via
+the `super-orchestrator` skill, PHASE-02 onward, stopping before audit. The
+running session is already inside the jail: the seat and its children share one
+cwd (`/workspace/malebolge`) and one toolchain. Quotient run handles below are
+history, not live children; the handover's `/home/david/dev/malebolge` root is
+not visible here.
+
+- Lifecycle: PHASE-02 `in_progress`; PHASE-01 completed at `6f561af`/SATAN
+  `76ea94f`. No phase completed since then.
+- Toolchain available in this jail: node 24.21.0, npm/npx, just 1.58.0,
+  biome 2.5.15, eslint 10.13.0, tsc, vitest 5.0.5. **`nix` is absent and
+  `emacs` is absent.** So `nix develop -c just check` cannot be reproduced
+  literally; run the same recipes it names (`biome format .`,
+  `npx eslint . --max-warnings 0`, `npx tsc --noEmit`, `npx vitest run`) and
+  record them as the equivalent local gate. `just ert` and `just smoke` are
+  host-only: leave them pending with that reason, which matters for PHASE-06
+  and PHASE-07 rather than PHASE-02.
+- Measured baseline before this continuation, PHASE-02 dirty files only:
+  `biome format .` reports 3 errors, 6 warnings; `npx eslint . --max-warnings 0`
+  reports 17 errors in `src/attach.ts`, `test/attach-invocation.test.ts`,
+  `test/daemon.test.ts` and `test/protocol.test.ts`. Neither is a pre-existing
+  baseline: both are PHASE-02's own debt.
+- Targeted vitest `test/protocol.test.ts test/attach-invocation.test.ts
+  test/daemon.test.ts`: 457 passed, 1 failed — "refuses a granted connection's
+  input without a requestId, even with no mode or context" times out because
+  `verifiedInput` returns early for a granted connection that omits the id.
+- Dirty-path ownership unchanged: PHASE-02 owns `src/protocol.ts`,
+  `src/daemon.ts`, `src/attach.ts`, `src/attach-main.ts`,
+  `src/attach-invocation.ts`, `src/render.ts`, `src/request.ts`,
+  `test/protocol.test.ts`, `test/attach-invocation.test.ts`,
+  `test/daemon.test.ts`. Pre-existing and untouched by this phase:
+  `.codex/config.toml`, `test/malebolge-mail-ert.el`, the untracked IDE-011,
+  IDE-012, ISS-009 and memory records, and `.doctrine/slice/013/research/`.
+- Autonomy ceiling inherited: complete the planned phases through PHASE-07,
+  then stop before audit. No runtime or deployed-daemon claims.
+
+- PHASE-02 — decided: treat the recipe-level commands as the gate in this jail
+  and record `nix`/`emacs` absence as an environment limitation, not a pass.
