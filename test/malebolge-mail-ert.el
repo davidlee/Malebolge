@@ -26,9 +26,12 @@
 ;; - `malebolge-mail-invalid-plan' plus `malebolge-mail--plan-of',
 ;;   `malebolge-mail--read-plan', `malebolge-mail--plan-files',
 ;;   `malebolge-mail--valid-plans'.
+;; - `malebolge-mail-acts-directory' (Emacs-owned, never in the plans
+;;   directory) and `malebolge-mail--acts-directory'.
 ;; - `malebolge-mail--act-record', `malebolge-mail--now',
 ;;   `malebolge-mail--acts-file', `malebolge-mail--append-act',
-;;   `malebolge-mail--read-acts', `malebolge-mail--line-status'.
+;;   `malebolge-mail--read-acts', `malebolge-mail--read-act-log',
+;;   `malebolge-mail--dismissed-plan-ids', `malebolge-mail--line-status'.
 ;; - `malebolge-mail--render', `malebolge-mail-plan-mode',
 ;;   `malebolge-mail--show', `malebolge-mail-plan', `malebolge-mail-follow',
 ;;   `malebolge-mail-refresh', `malebolge-mail-dismiss'.
@@ -52,6 +55,7 @@
 ;; Declared special so binding them is dynamic even before (or without) the
 ;; module under test loading; the missing functions then fail the test.
 (defvar malebolge-mail-plans-directory)
+(defvar malebolge-mail-acts-directory)
 (defvar malebolge-mail-server)
 (defvar malebolge-mail--plan)
 (defvar malebolge-mail--plan-file)
@@ -141,13 +145,23 @@ object, so the test hands it vectors for every array."
                                    (malebolge-mail-test--serialize plan)))
 
 (defmacro malebolge-mail-test--with-plans-dir (dir &rest body)
-  "Run BODY with DIR a fresh temp directory bound as the plans directory."
+  "Run BODY with DIR a fresh temp directory bound as the plans directory.
+`malebolge-mail-acts-directory' is bound to a second fresh temp directory,
+so the act log lives outside the plans directory."
   (declare (indent 1) (debug t))
-  `(let ((,dir (make-temp-file "malebolge-mail-test-" t)))
-     (unwind-protect
-         (let ((malebolge-mail-plans-directory ,dir))
-           ,@body)
-       (ignore-errors (delete-directory ,dir t)))))
+  (let ((acts (make-symbol "--acts-dir")))
+    `(let ((,dir (make-temp-file "malebolge-mail-test-" t))
+           (,acts (make-temp-file "malebolge-mail-test-acts-" t)))
+       (unwind-protect
+           (let ((malebolge-mail-plans-directory ,dir)
+                 (malebolge-mail-acts-directory ,acts))
+             ,@body)
+         (ignore-errors (delete-directory ,dir t))
+         (ignore-errors (delete-directory ,acts t))))))
+
+(defun malebolge-mail-test--acts-file ()
+  "Path of `acts.jsonl' in the bound acts directory."
+  (expand-file-name "acts.jsonl" malebolge-mail-acts-directory))
 
 (defun malebolge-mail-test--expect-invalid (plan file)
   "Assert `malebolge-mail--plan-of' refuses PLAN, naming FILE."
@@ -488,9 +502,9 @@ object, so the test hands it vectors for every array."
                    "2026-10-30T14:05:12.345Z"))
            (hidden (malebolge-mail-test--plan-with
                     "CC-20261102T000000000Z" "CONVHID" "2026-11-02T00:00:00Z"))
-           (dismissed (malebolge-mail-test--plan-with
-                       "DD-20261103T000000000Z" "CONVDIS"
-                       "2026-11-03T00:00:00Z")))
+           (nested (malebolge-mail-test--plan-with
+                     "DD-20261103T000000000Z" "CONVNEST"
+                     "2026-11-03T00:00:00Z")))
       (malebolge-mail-test--write-plan dir older)
       (setf (alist-get 'format newest) "not-a-plan")
       (malebolge-mail-test--write-plan dir newest)
@@ -498,10 +512,10 @@ object, so the test hands it vectors for every array."
                                        (malebolge-mail-test--serialize hidden))
       (malebolge-mail-test--write-text (expand-file-name "x.txt" dir)
                                        (malebolge-mail-test--serialize hidden))
-      (make-directory (expand-file-name "dismissed" dir) t)
+      (make-directory (expand-file-name "nested" dir) t)
       (malebolge-mail-test--write-text
-       (expand-file-name "dismissed/DD-20261103T000000000Z.json" dir)
-       (malebolge-mail-test--serialize dismissed))
+       (expand-file-name "nested/DD-20261103T000000000Z.json" dir)
+       (malebolge-mail-test--serialize nested))
       (let ((files (malebolge-mail--plan-files dir))
             (plans (malebolge-mail--valid-plans dir)))
         (should (equal (sort (mapcar #'file-name-nondirectory files) #'string<)
@@ -961,10 +975,11 @@ object, so the test hands it vectors for every array."
                         8 "m9@example.net" "flag" :null "ok"))))))
 
 (ert-deftest malebolge-mail-dismiss-declined-keeps-file ()
-  "Answering no leaves the plan file, the log and the buffer alone."
+  "Answering no leaves the plan file, the act log and the buffer alone."
   (malebolge-mail-test--with-plans-dir dir
     (let* ((plan (malebolge-mail-test--golden))
            (file (malebolge-mail-test--write-plan dir plan))
+           (before (directory-files dir))
            (buffer (malebolge-mail--show file plan)))
       (unwind-protect
           (progn
@@ -972,36 +987,52 @@ object, so the test hands it vectors for every array."
                        (lambda (&rest _) nil)))
               (with-current-buffer buffer (malebolge-mail-dismiss)))
             (should (file-exists-p file))
-            (should-not (file-exists-p (expand-file-name "acts.jsonl" dir)))
+            (should (equal (directory-files dir) before))
+            ;; Nothing lands in the acts directory either.
+            (should-not (file-exists-p (malebolge-mail-test--acts-file)))
+            (should-not (malebolge-mail-test--file-lines
+                         (malebolge-mail-test--acts-file)))
             (should (buffer-live-p buffer)))
         (when (buffer-live-p buffer) (kill-buffer buffer))))))
 
-(ert-deftest malebolge-mail-dismiss-moves-file-and-logs ()
-  "Answering yes moves the plan into dismissed/ and appends one record."
+(ert-deftest malebolge-mail-dismiss-appends-dismissed-record-and-keeps-file ()
+  "Answering yes logs one dismissed record and leaves the plans directory."
   (malebolge-mail-test--with-plans-dir dir
     (let* ((plan (malebolge-mail-test--golden))
            (file (malebolge-mail-test--write-plan dir plan))
+           (before (directory-files dir))
            (buffer (malebolge-mail--show file plan)))
       (cl-letf (((symbol-function 'y-or-n-p)
                  (lambda (&rest _) t)))
         (with-current-buffer buffer (malebolge-mail-dismiss)))
-      (let ((name (file-name-nondirectory file))
-            (acts (expand-file-name "acts.jsonl" dir)))
-        (should-not (file-exists-p file))
-        (should (file-exists-p (expand-file-name (concat "dismissed/" name)
-                                                 dir)))
-        (let* ((lines (malebolge-mail-test--file-lines acts))
-               (record (and lines
-                            (malebolge-mail-test--parse-json-line
-                             (car lines)))))
-          (should (= 1 (length lines)))
-          (should (equal (alist-get 'act record) "dismissed"))
+      ;; One dismissed record, the shape `--act-record' pins.
+      (let ((lines (malebolge-mail-test--file-lines
+                    (malebolge-mail-test--acts-file))))
+        (should (= 1 (length lines)))
+        (let ((record (malebolge-mail-test--parse-json-line (car lines))))
+          (should (equal (sort (mapcar (lambda (entry)
+                                         (symbol-name (car entry)))
+                                       record)
+                               #'string<)
+                         '("act" "from" "line" "message_id" "plan" "result"
+                           "time" "to" "version" "via")))
+          (should (equal (alist-get 'plan record) (alist-get 'id plan)))
           (should (eq (alist-get 'line record) :null))
           (should (eq (alist-get 'message_id record) :null))
-          (should (equal (alist-get 'plan record) (alist-get 'id plan)))
+          (should (equal (alist-get 'act record) "dismissed"))
+          (should (eq (alist-get 'from record) :null))
+          (should (eq (alist-get 'to record) :null))
           (should (equal (alist-get 'result record) "ok"))
-          (should (equal (alist-get 'via record) "malebolge"))))
-      (should-not (buffer-live-p buffer)))))
+          (should (equal (alist-get 'via record) "malebolge"))
+          (should (stringp (alist-get 'time record)))))
+      ;; Nothing in the plans directory was moved, renamed or created.
+      (should (file-exists-p file))
+      (should (equal (directory-files dir) before))
+      (should-not (cl-some (lambda (name) (string-match-p "dismiss" name))
+                           before))
+      (should-not (buffer-live-p buffer))
+      ;; The only plan is dismissed, so no newest plan is left to show.
+      (should-error (malebolge-mail-plan) :type 'user-error))))
 
 ;;; VT-5: commands, settings and the act record
 
@@ -1095,6 +1126,187 @@ object, so the test hands it vectors for every array."
   "The server setting defaults to Fastmail."
   (should (equal (default-value 'malebolge-mail-server) "fastmail")))
 
+;;; DEC-119: the act log lives outside the jail-bound plans directory
+
+(defun malebolge-mail-test--user-error-naming (variable thunk)
+  "Assert THUNK signals `user-error' whose message names VARIABLE."
+  (let ((err (should-error (funcall thunk) :type 'user-error)))
+    (should (string-match-p (regexp-quote variable)
+                            (error-message-string err)))
+    err))
+
+(ert-deftest malebolge-mail-plan-skips-dismissed-plans ()
+  "A plan with a dismissed act record is offered nowhere."
+  (malebolge-mail-test--with-plans-dir dir
+    (let* ((newest (malebolge-mail-test--plan-with
+                    "BB-20261101T000000000Z" "CONVNEW"
+                    "2026-11-01T00:00:00Z"))
+           (older (malebolge-mail-test--plan-with
+                   "AA-20261030T140512345Z" "CONVOLD"
+                   "2026-10-30T14:05:12.345Z")))
+      (malebolge-mail-test--write-plan dir older)
+      (malebolge-mail-test--write-plan dir newest)
+      (malebolge-mail--append-act
+       (malebolge-mail--act-record (alist-get 'id newest) nil nil "dismissed"
+                                   nil nil "ok" "malebolge"
+                                   "2026-11-01T00:00:01Z"))
+      ;; Other acts on a plan do not dismiss it.
+      (malebolge-mail--append-act
+       (malebolge-mail--act-record (alist-get 'id older) 1 "m1@example.com"
+                                   "move" "INBOX" "Archive" "ok" "gnus"
+                                   "2026-11-01T00:00:02Z"))
+      (should (equal (malebolge-mail--dismissed-plan-ids)
+                     (list (alist-get 'id newest))))
+      (unwind-protect
+          (progn
+            ;; No prefix: the newest plan is dismissed, so the older one shows.
+            (malebolge-mail-plan)
+            (let ((buffer (get-buffer
+                           (format "*malebolge-mail-plan %s*"
+                                   (alist-get 'id older)))))
+              (should buffer)
+              (with-current-buffer buffer
+                (should (equal (alist-get 'id malebolge-mail--plan)
+                               (alist-get 'id older)))))
+            (should-not (get-buffer
+                         (format "*malebolge-mail-plan %s*"
+                                 (alist-get 'id newest))))
+            ;; C-u: only the older plan is in the collection.
+            (let (labels)
+              (cl-letf (((symbol-function 'completing-read)
+                         (lambda (_prompt collection &rest _)
+                           (setq labels (malebolge-mail-test--completions
+                                         collection))
+                           (car labels))))
+                (malebolge-mail-plan '(4)))
+              (should (= 1 (length labels)))
+              (should (string-match-p "CONVOLD" (car labels)))
+              (should-not (string-match-p "CONVNEW" (car labels)))))
+        (dolist (id (list (alist-get 'id newest) (alist-get 'id older)))
+          (let ((buffer (get-buffer (format "*malebolge-mail-plan %s*" id))))
+            (when (buffer-live-p buffer) (kill-buffer buffer))))))))
+
+(ert-deftest malebolge-mail-acts-directory-receives-act-records ()
+  "Act records land in the acts directory; the plans directory is untouched."
+  (malebolge-mail-test--with-plans-dir dir
+    (let* ((plan (malebolge-mail-test--golden))
+           (file (malebolge-mail-test--write-plan dir plan))
+           (before (directory-files dir))
+           (record (malebolge-mail-test--rec
+                    1 "m1@example.com" "move" "Archive" "ok")))
+      (should (file-exists-p file))
+      (should (equal (file-name-nondirectory (malebolge-mail--acts-file))
+                     "acts.jsonl"))
+      (should (equal (expand-file-name (malebolge-mail--acts-file))
+                     (malebolge-mail-test--acts-file)))
+      (should (file-in-directory-p (malebolge-mail--acts-file)
+                                   malebolge-mail-acts-directory))
+      (should (malebolge-mail--append-act record))
+      (let ((lines (malebolge-mail-test--file-lines
+                    (malebolge-mail-test--acts-file))))
+        (should (= 1 (length lines)))
+        (should (equal (malebolge-mail-test--parse-json-line (car lines))
+                       record)))
+      (should (equal (directory-files dir) before))
+      ;; A not-yet-existing acts directory is created, parents and all.
+      (let ((malebolge-mail-acts-directory
+             (expand-file-name "deeper/nested" malebolge-mail-acts-directory)))
+        (should-not (file-exists-p malebolge-mail-acts-directory))
+        (should (malebolge-mail--append-act record))
+        (should (file-directory-p malebolge-mail-acts-directory))
+        (should (= 1 (length (malebolge-mail-test--file-lines
+                              (malebolge-mail-test--acts-file))))))
+      (should (equal (directory-files dir) before)))))
+
+(ert-deftest malebolge-mail-acts-directory-unset-refuses ()
+  "An unset acts directory refuses before Gnus, the log or a question."
+  (malebolge-mail-test--with-plans-dir dir
+    (let* ((plan (malebolge-mail-test--golden))
+           (file (malebolge-mail-test--write-plan dir plan))
+           (before (directory-files dir)))
+      ;; Showing the buffer reads acts, so do it before unbinding.
+      (let ((buffer (malebolge-mail--show file plan)))
+        (unwind-protect
+            (let ((malebolge-mail-acts-directory nil))
+              (malebolge-mail-test--user-error-naming
+               "malebolge-mail-acts-directory"
+               #'malebolge-mail--acts-directory)
+              (malebolge-mail-test--user-error-naming
+               "malebolge-mail-acts-directory"
+               (lambda () (malebolge-mail--read-acts (alist-get 'id plan))))
+              ;; A valid plan is present and it still refuses.
+              (malebolge-mail-test--user-error-naming
+               "malebolge-mail-acts-directory"
+               #'malebolge-mail-plan)
+              ;; Dismiss refuses before asking.
+              (let ((asked nil))
+                (cl-letf (((symbol-function 'y-or-n-p)
+                           (lambda (&rest _) (setq asked t) t)))
+                  (with-current-buffer buffer
+                    (malebolge-mail-test--user-error-naming
+                     "malebolge-mail-acts-directory"
+                     #'malebolge-mail-dismiss)))
+                (should-not asked))
+              (should (file-exists-p file))
+              (should (equal (directory-files dir) before))
+              ;; The append warns and writes nothing in the plans directory.
+              (let ((warnings nil))
+                (cl-letf (((symbol-function 'display-warning)
+                           (lambda (&rest args) (push args warnings))))
+                  (should-not
+                   (malebolge-mail--append-act
+                    (malebolge-mail--act-record
+                     (alist-get 'id plan) nil nil "dismissed"
+                     nil nil "ok" "malebolge" "2026-11-01T00:00:01Z"))))
+                (should warnings)
+                (should (eq (car (car warnings)) 'malebolge-mail)))
+              (should (equal (directory-files dir) before)))
+          (when (buffer-live-p buffer) (kill-buffer buffer)))))))
+
+(ert-deftest malebolge-mail-open-line-refuses-unset-acts-directory ()
+  "Opening a line refuses before Gnus when the acts directory is unset."
+  (malebolge-mail-test--with-plans-dir dir
+    (let* ((plan (malebolge-mail-test--golden))
+           (file (malebolge-mail-test--write-plan dir plan))
+           ;; Showing the buffer reads acts, so do it before unbinding.
+           (buffer (malebolge-mail--show file plan)))
+      (unwind-protect
+          (let ((malebolge-mail-acts-directory nil)
+                (gnus nil))
+            (cl-letf (((symbol-function 'malebolge-mail--require-gnus)
+                       (lambda () (setq gnus t))))
+              (with-current-buffer buffer
+                (malebolge-mail-test--user-error-naming
+                 "malebolge-mail-acts-directory"
+                 #'malebolge-mail-open-line)))
+            (should-not gnus))
+        (when (buffer-live-p buffer) (kill-buffer buffer))))))
+
+(ert-deftest malebolge-mail-acts-directory-inside-plans-refuses ()
+  "An acts directory that is or is inside the plans directory is refused."
+  (malebolge-mail-test--with-plans-dir dir
+    (let ((record (malebolge-mail-test--rec
+                   1 "m1@example.com" "move" "Archive" "ok")))
+      (cl-flet ((refuse (setting)
+                  (let ((before (directory-files dir)))
+                    (let ((malebolge-mail-acts-directory setting))
+                      (malebolge-mail-test--user-error-naming
+                       "malebolge-mail-acts-directory"
+                       #'malebolge-mail--acts-directory)
+                      (let ((warnings nil))
+                        (cl-letf (((symbol-function 'display-warning)
+                                   (lambda (&rest args) (push args warnings))))
+                          (should-not (malebolge-mail--append-act record)))
+                        (should warnings)
+                        (should (eq (car (car warnings)) 'malebolge-mail))))
+                    (should (equal (directory-files dir) before)))))
+        ;; The plans directory itself.
+        (refuse dir)
+        ;; A directory inside the plans directory, created by nobody.
+        (let ((inside (expand-file-name "acts-here" dir)))
+          (refuse inside)
+          (should-not (file-exists-p inside)))))))
+
 (ert-deftest malebolge-mail-act-record-shape-and-json ()
   "The record has exactly the ten pinned keys, in order, nil becoming null."
   (let ((record (malebolge-mail--act-record
@@ -1137,36 +1349,39 @@ object, so the test hands it vectors for every array."
                     "\"via\":\"malebolge\"}")))))
 
 (ert-deftest malebolge-mail-append-act-appends-one-line ()
-  "Each append adds one JSON line to the acts file."
+  "Each append adds one JSON line to the acts file, outside the plans dir."
   (malebolge-mail-test--with-plans-dir dir
     (let ((first (malebolge-mail-test--rec
                   1 "m1@example.com" "move" "Archive" "ok"))
           (second (malebolge-mail-test--rec
                    2 "m3@example.com" "move" "deduction/fy15" "ok")))
       (should (equal (expand-file-name (malebolge-mail--acts-file))
-                     (expand-file-name "acts.jsonl" dir)))
+                     (malebolge-mail-test--acts-file)))
       (malebolge-mail--append-act first)
       (malebolge-mail--append-act second)
       (let ((lines (malebolge-mail-test--file-lines
-                    (expand-file-name "acts.jsonl" dir))))
+                    (malebolge-mail-test--acts-file))))
         (should (= 2 (length lines)))
         (should (equal (malebolge-mail-test--parse-json-line (nth 0 lines))
                        first))
         (should (equal (malebolge-mail-test--parse-json-line (nth 1 lines))
-                       second))))))
+                       second)))
+      (should (equal (directory-files dir) '("." ".."))))))
 
 (ert-deftest malebolge-mail-append-act-warns-without-signalling ()
   "A failed append is a `display-warning' for `malebolge-mail', not an error."
   (let* ((blocker (make-temp-file "malebolge-mail-test-blocker" nil ".txt"))
-         (malebolge-mail-plans-directory (expand-file-name "sub" blocker))
+         (malebolge-mail-plans-directory nil)
+         (malebolge-mail-acts-directory (expand-file-name "sub" blocker))
          (warnings nil))
     (unwind-protect
         (progn
           (cl-letf (((symbol-function 'display-warning)
                      (lambda (&rest args) (push args warnings))))
-            (malebolge-mail--append-act
-             (malebolge-mail-test--rec 1 "m1@example.com" "move"
-                                       "Archive" "ok")))
+            (should-not
+             (malebolge-mail--append-act
+              (malebolge-mail-test--rec 1 "m1@example.com" "move"
+                                        "Archive" "ok"))))
           (should warnings)
           (should (eq (car (car warnings)) 'malebolge-mail)))
       (ignore-errors (delete-file blocker)))))
@@ -1307,62 +1522,6 @@ object, so the test hands it vectors for every array."
                 (should-error (org-ctrl-c-ctrl-c) :type 'user-error)
                 (should-not malebolge-mail-test--pwned))
             (when (buffer-live-p buffer) (kill-buffer buffer))))))))
-
-;;; F-3: symlinks planted in the plans directory
-
-(ert-deftest malebolge-mail-append-act-refuses-symlinked-log ()
-  "A symlinked acts file is refused and its target is left untouched."
-  (malebolge-mail-test--with-plans-dir dir
-    (let ((target (make-temp-file "malebolge-mail-test-act-target")))
-      (unwind-protect
-          (progn
-            (make-symbolic-link target (expand-file-name "acts.jsonl" dir))
-            (let ((warnings nil))
-              (cl-letf (((symbol-function 'display-warning)
-                         (lambda (&rest args) (push args warnings))))
-                (malebolge-mail--append-act
-                 (malebolge-mail-test--rec 1 "m1@example.com" "move"
-                                           "Archive" "ok")))
-              (should warnings)
-              (should (eq (car (car warnings)) 'malebolge-mail)))
-            (should-not (malebolge-mail-test--file-lines target)))
-        (ignore-errors (delete-file target))))))
-
-(ert-deftest malebolge-mail-dismiss-refuses-unsafe-dismissed-directory ()
-  "Dismiss refuses a `dismissed' that is a symlink or not a directory."
-  (malebolge-mail-test--with-plans-dir dir
-    (let* ((plan (malebolge-mail-test--golden))
-           (file (malebolge-mail-test--write-plan dir plan))
-           (elsewhere (make-temp-file "malebolge-mail-test-dismissed" t)))
-      (unwind-protect
-          (progn
-            ;; a symlinked dismissed/
-            (make-symbolic-link elsewhere (expand-file-name "dismissed" dir))
-            (let ((buffer (malebolge-mail--show file plan)))
-              (unwind-protect
-                  (with-current-buffer buffer
-                    (cl-letf (((symbol-function 'y-or-n-p)
-                               (lambda (&rest _) t)))
-                      (should-error (malebolge-mail-dismiss) :type 'user-error)))
-                (when (buffer-live-p buffer) (kill-buffer buffer))))
-            (should (file-exists-p file))
-            (should-not (malebolge-mail-test--file-lines
-                         (expand-file-name "acts.jsonl" dir)))
-            (should-not (directory-files elsewhere nil "\\`[^.]"))
-            ;; a `dismissed' that is a regular file
-            (delete-file (expand-file-name "dismissed" dir))
-            (malebolge-mail-test--write-text (expand-file-name "dismissed" dir) "")
-            (let ((buffer (malebolge-mail--show file plan)))
-              (unwind-protect
-                  (with-current-buffer buffer
-                    (cl-letf (((symbol-function 'y-or-n-p)
-                               (lambda (&rest _) t)))
-                      (should-error (malebolge-mail-dismiss) :type 'user-error)))
-                (when (buffer-live-p buffer) (kill-buffer buffer))))
-            (should (file-exists-p file))
-            (should-not (malebolge-mail-test--file-lines
-                         (expand-file-name "acts.jsonl" dir))))
-        (ignore-errors (delete-directory elsewhere t))))))
 
 ;;; F-5: `g' finds the line from the enclosing heading
 

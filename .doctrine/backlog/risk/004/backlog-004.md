@@ -19,3 +19,11 @@ Options for the operator/design: keep the act log and `dismissed/` outside the
 directory bound into the jail (e.g. a sibling directory the jail cannot see),
 or bind the plans directory read-only and give the daemon a separate
 write-only drop. Decide at /audit or before PHASE-07 wires the jail.
+
+## Closed 2026-11-03 (obsolete)
+
+DEC-119 removed the class: the act log moved to `malebolge-mail-acts-directory`,
+an Emacs-owned directory outside any jail, and dismissing a plan appends a
+`dismissed` act record instead of renaming into `dismissed/`. Emacs writes
+nothing in the plans directory, so the symlink refusals and their race are gone
+(SL-012 PHASE-09).

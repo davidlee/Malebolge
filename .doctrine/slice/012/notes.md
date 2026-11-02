@@ -119,6 +119,11 @@ One line per envelope decision: phase · what · why · tier (decided / deferred
 - PHASE-06 · malebolge-mail-move refuses when nothing is process-marked; unstaged process-marked articles move but are not logged; failed sweep in unwind-protect · Gnus would otherwise move the current article; a signalling move must still log failed · decided
 - PHASE-06 · B M via buffer-local minor mode malebolge-mail-staged-mode; quit-config left to Gnus's default; staged label e.g. ARCHIVE→Archive / READ · design leaves these phase-tuned (PHASE-08) · decided
 - PHASE-06 · query builder re-checks every id with malebolge-mail--message-id-p and errors on an empty list · sender-chosen ids reach a raw IMAP query (trust boundary) · decided
+- PHASE-09 · an unset malebolge-mail-acts-directory refuses reads too (malebolge-mail-plan, read-acts), not only appends; open-line and move refuse before Gnus · plan view needs status and the dismissed filter; explicit denial over silent fallback · decided
+- PHASE-09 · malebolge-mail--acts-directory refuses a setting that is the plans directory or inside it (file-in-directory-p, truenames) · cheap guard for EX-1 "never writes in the plans directory" against misconfiguration · decided
+- PHASE-09 · append creates the acts directory (parents) and returns non-nil on success; dismiss kills the buffer only when the append succeeded · a failed dismissed record must not look like a dismiss · decided
+- PHASE-09 · RSK-004 closed as obsolete (backlog edit) + related edge to DEC-119 · DEC-119 removed the class · decided
+- PHASE-09 · malebolge-mail--plan-file is now set but never read by the module (dismiss used it for the rename); left in place · removing it changes --show's signature across many tests; flag for audit · deferred
 
 ## Implementation passes
 
@@ -133,3 +138,5 @@ One line per envelope decision: phase · what · why · tier (decided / deferred
 - PHASE-05 · pi implement (continuation) · review fixes, 13 new tests red first · $0.17, hit the request ceiling with one test wrong (a `let` inside the buffer bound the buffer-local babel guard away) — fixed by me; negative controls on every fix caught
 - PHASE-06 · Sonnet (capsule-worker) #1 · red tests (+658 lines, 25 tests) from phase-06-spec.md · cut off by an API billing error 2026-10-31 before code; its test file was swept into SL-013's commit 9518f0a
 - PHASE-06 · Sonnet (capsule-worker) #2 · implementation to green, no test changes, stubs checked against staged Gnus 31.1 · green first pass; byte-compile caught a name clash with a cl-defstruct accessor · negative controls: 8 mutations (id re-check, snapshot rule, duplicate rule, pushing gate, never-signal, set delta, moved tracking, group match) each caught; one equivalent mutant replaced by a stronger one. I added a nil Message-ID guard.
+- PHASE-09 · pi implement (tests, red, module unread) · 4 new tests, F-3 section removed, fixture binds a second temp acts dir · $0.05 · one test called a non-existent helper (fixed by me) and one used symbol-name on alist entries (fixed by the code run)
+- PHASE-09 · pi implement (code) · acts directory setting, read-act-log split, dismissed filter, dismiss as a record, open-line/move refusal + 1 test · $0.03 · green first pass, byte-compile clean · negative controls: 6 mutations (dismiss pre-check, containment, filter, mkdir, open-line check, dismissed-act match) — the last survived; I added a non-dismissed act on the other plan, now caught

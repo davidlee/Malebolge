@@ -5,10 +5,10 @@ id = 4
 slug = "jail-writable-plans-dir-symlink-race-on-actsjsonl-and-dismissed-sl-012"
 title = "Jail-writable plans dir: symlink race on acts.jsonl and dismissed/ (SL-012)"
 kind = "risk"
-status = "open"
-resolution = ""                 # seeded empty so `backlog edit` sets it in place
+status = "closed"
+resolution = "obsolete"
 created = "2026-10-31"
-updated = "2026-10-31"
+updated = "2026-11-02"
 tags = []
 
 [facet]                         # risk only — every field typed; seeded empty
@@ -26,3 +26,7 @@ controls   = []
 needs    = []                   # item→item hard prerequisite
 after    = []                   # item→item soft sequence: { to, rank? }
 triggers = []                   # watched source globs: { globs, note? }
+
+[[relation]]
+label = "related"
+target = "DEC-119"

@@ -30,6 +30,19 @@
 ;;   runs none of the operator's org/outline/text mode hooks, so org never
 ;;   acts on text in a plan.
 ;;
+;; Two directories are involved, and they are not the same kind of place:
+;;
+;; - `malebolge-mail-plans-directory' is written by the daemon and is
+;;   bound read-write into the agent's jail, so everything in it is
+;;   untrusted.  Emacs only reads it; it never writes, renames or
+;;   creates anything there.
+;;
+;; - `malebolge-mail-acts-directory' holds the act log `acts.jsonl' and
+;;   is owned by Emacs.  It is never bound into a jail, and it must be
+;;   neither the plans directory nor inside it (DEC-119).  Acts (what
+;;   the operator did, including dismissing a plan) are appended there;
+;;   dismissing writes a record and moves no file.
+;;
 ;; The reader validates every field before a plan is rendered or listed
 ;; (`malebolge-mail--plan-of'); an invalid plan signals
 ;; `malebolge-mail-invalid-plan' and is skipped, named in a message.
@@ -52,7 +65,7 @@
 ;; Keys in `malebolge-mail-plan-mode':
 ;;   C-c C-o  follow the link at point (renderer-made links only)
 ;;   g        re-read the act log and re-render, keeping the line
-;;   d        dismiss the plan (after confirmation, move it to dismissed/)
+;;   d        dismiss the plan (after confirmation, log a dismissed record)
 ;;   q        bury the window
 ;;   RET      stage the line at point in Gnus (`malebolge-mail-open-line')
 ;; Keys in `malebolge-mail-staged-mode' (staged summaries):
@@ -106,7 +119,16 @@
 (defcustom malebolge-mail-plans-directory nil
   "Directory holding the mail plans written by the malebolge daemon.
 There is no default: an unset value is a `user-error' naming this
-variable.  Set it to the directory the daemon writes plans into."
+variable.  Set it to the directory the daemon writes plans into.
+That directory is bound into the agent's jail, so Emacs only reads
+it; it never writes there."
+  :type '(choice (const :tag "Unset" nil) directory))
+
+(defcustom malebolge-mail-acts-directory nil
+  "Directory holding the mail act log `acts.jsonl'.
+This directory is owned by Emacs: it must not be bound into any jail,
+and it must not be the plans directory or inside it.  There is no
+default: an unset value is a `user-error' naming this variable."
   :type '(choice (const :tag "Unset" nil) directory))
 
 (defcustom malebolge-mail-server "fastmail"
@@ -121,6 +143,21 @@ Signal `user-error' naming the variable when it is unset."
   (unless malebolge-mail-plans-directory
     (user-error "Set `malebolge-mail-plans-directory' to the mail plans directory"))
   (expand-file-name malebolge-mail-plans-directory))
+
+(defun malebolge-mail--acts-directory ()
+  "Return `malebolge-mail-acts-directory', expanded.
+Signal `user-error' naming the variable when it is unset, or when it
+is the plans directory or inside it: that directory is writable by
+the agent's jail."
+  (unless malebolge-mail-acts-directory
+    (user-error "Set `malebolge-mail-acts-directory' to the mail acts directory"))
+  (let* ((dir (expand-file-name malebolge-mail-acts-directory))
+         (plans (and malebolge-mail-plans-directory
+                     (expand-file-name malebolge-mail-plans-directory))))
+    (when (and plans (file-in-directory-p dir plans))
+      (user-error
+       "`malebolge-mail-acts-directory' must not be the plans directory or inside it"))
+    dir))
 
 ;;; JSON
 
@@ -417,8 +454,8 @@ A parse error or an unreadable file is signalled as
 
 (defun malebolge-mail--plan-files (dir)
   "Return the absolute names of the plans directly in DIR.
-Only names ending in .json and not starting with a dot; DIR itself
-is not searched, so nothing in its `dismissed/' directory appears."
+Only names ending in .json and not starting with a dot; DIR itself is
+not searched, so subdirectories (if any) contribute nothing."
   (let ((dir (expand-file-name dir)))
     (if (not (file-directory-p dir))
         nil
@@ -492,33 +529,35 @@ message_id, act, from, to, result and via, in that order."
   (format-time-string "%Y-%m-%dT%H:%M:%S.%3NZ" nil t))
 
 (defun malebolge-mail--acts-file ()
-  "Return the absolute name of the act log in the plans directory."
-  (expand-file-name "acts.jsonl" (malebolge-mail--plans-directory)))
+  "Return the absolute name of the act log in `malebolge-mail-acts-directory'."
+  (expand-file-name "acts.jsonl" (malebolge-mail--acts-directory)))
 
 (defun malebolge-mail--append-act (record)
   "Append RECORD to the act log as one JSON line.
-A failure is a `display-warning'; this never signals and is never
-silent.  A symlinked act log is refused: the plans directory is
-writable by the agent's jail, so a planted link must not choose the
-file that is appended to."
+Create the acts directory, parents included, if it is missing.  A
+failure (including an unusable `malebolge-mail-acts-directory') is a
+`display-warning'; this never signals and is never silent.  Return
+non-nil when the record was written, nil otherwise."
   (condition-case err
       (let ((file (malebolge-mail--acts-file)))
-        (when (file-symlink-p file)
-          (user-error "Refusing to append to the symlinked act log %s" file))
+        (make-directory (file-name-directory file) t)
         (with-temp-buffer
           (let ((coding-system-for-write 'utf-8-unix))
             (insert (json-serialize record) "\n")
-            (write-region (point-min) (point-max) file 'append 'silent))))
+            (write-region (point-min) (point-max) file 'append 'silent)))
+        t)
     (error
      (display-warning
       'malebolge-mail
       (format "Could not append a mail act record: %s" (error-message-string err))
-      :warning))))
+      :warning)
+     nil)))
 
-(defun malebolge-mail--read-acts (plan-id)
-  "Return the act records for PLAN-ID, in file order.
-A missing act log is no records; a line that is not a JSON object is
-skipped (the log lives where the agent's jail can write)."
+(defun malebolge-mail--read-act-log ()
+  "Return every object record in the act log, in file order.
+The act log lives in `malebolge-mail-acts-directory', which is owned
+by Emacs and outside any jail.  A missing act log is no records; a
+line that is not a JSON object is skipped."
   (let ((file (malebolge-mail--acts-file)))
     (if (not (file-readable-p file))
         nil
@@ -535,10 +574,28 @@ skipped (the log lives where the agent's jail can write)."
                                                :array-type 'list
                                                :null-object :null
                                                :false-object :false))))
-              (when (and (malebolge-mail--object-p record)
-                         (equal (alist-get 'plan record) plan-id))
+              (when (malebolge-mail--object-p record)
                 (push record records)))))
         (nreverse records)))))
+
+(defun malebolge-mail--read-acts (plan-id)
+  "Return the act records for PLAN-ID, in file order.
+Reads the act log in `malebolge-mail-acts-directory'; a missing log
+is no records, and a line that is not a JSON object is skipped."
+  (cl-remove-if-not (lambda (record)
+                      (equal (alist-get 'plan record) plan-id))
+                    (malebolge-mail--read-act-log)))
+
+(defun malebolge-mail--dismissed-plan-ids ()
+  "Return the ids of the plans with a dismissed act record."
+  (let (ids)
+    (dolist (record (malebolge-mail--read-act-log))
+      (let ((id (alist-get 'plan record)))
+        (when (and (equal (alist-get 'act record) "dismissed")
+                   (stringp id)
+                   (not (member id ids)))
+          (push id ids))))
+    (nreverse ids)))
 
 ;;; Line status
 
@@ -973,14 +1030,24 @@ same minute still get different labels."
                                   nil t)))
     (cdr (assoc answer choices))))
 
+(defun malebolge-mail--without-dismissed-plans (plans)
+  "Return PLANS that have no dismissed act record, reading the log once."
+  (let ((dismissed (malebolge-mail--dismissed-plan-ids)))
+    (cl-remove-if (lambda (entry)
+                    (member (alist-get 'id (cdr entry)) dismissed))
+                  plans)))
+
 ;;;###autoload
 (defun malebolge-mail-plan (&optional arg)
   "Open the newest valid mail plan, or choose one with prefix ARG.
-The plans directory must be set in `malebolge-mail-plans-directory';
-an unset value is a `user-error' naming it."
+Plans with a dismissed act record are offered nowhere.  The plans
+directory must be set in `malebolge-mail-plans-directory' and the act
+directory in `malebolge-mail-acts-directory'; an unset value is a
+`user-error' naming that variable."
   (interactive "P")
   (let* ((directory (malebolge-mail--plans-directory))
-         (plans (malebolge-mail--valid-plans directory)))
+         (plans (malebolge-mail--without-dismissed-plans
+                 (malebolge-mail--valid-plans directory))))
     (unless plans
       (user-error "No valid mail plans in %s" directory))
     (let ((entry (if arg
@@ -1017,29 +1084,21 @@ org never follows plan text.  Mouse clicks reach this through
     (malebolge-mail--goto-heading number)))
 
 (defun malebolge-mail-dismiss ()
-  "Dismiss this plan: after confirmation, move it to dismissed/.
-The record is appended to the act log and the buffer is killed.  The
-new name comes from `malebolge-mail--plan-file', never from plan text."
+  "Dismiss this plan: after confirmation, log a dismissed act record.
+The act record is appended to the act log in
+`malebolge-mail-acts-directory' and, if that succeeds, the buffer is
+killed.  Nothing in the plans directory is moved, renamed or
+created."
   (interactive)
-  (let ((plan malebolge-mail--plan)
-        (file malebolge-mail--plan-file))
-    (unless (and plan file)
+  (malebolge-mail--acts-directory)
+  (let ((plan malebolge-mail--plan))
+    (unless plan
       (user-error "No malebolge mail plan in this buffer"))
     (let ((id (alist-get 'id plan)))
       (when (y-or-n-p (format "Dismiss mail plan %s? " id))
-        (let* ((directory (file-name-directory file))
-               (dismissed (expand-file-name "dismissed" directory))
-               (target (expand-file-name (file-name-nondirectory file)
-                                         dismissed)))
-          (when (or (file-symlink-p dismissed)
-                    (and (file-exists-p dismissed)
-                         (not (file-directory-p dismissed))))
-            (user-error "Refusing to dismiss into %s" dismissed))
-          (make-directory dismissed t)
-          (rename-file file target)
-          (malebolge-mail--append-act
-           (malebolge-mail--act-record id nil nil "dismissed" nil nil "ok"
-                                       "malebolge" (malebolge-mail--now)))
+        (when (malebolge-mail--append-act
+               (malebolge-mail--act-record id nil nil "dismissed" nil nil "ok"
+                                           "malebolge" (malebolge-mail--now)))
           (kill-buffer (current-buffer)))))))
 
 ;;; Gnus: staging a plan line, capturing acts
@@ -1384,6 +1443,7 @@ operator's own format only, never from plan text."
   "Stage the plan line at point in a Gnus summary of its messages.
 Gnus must already be running.  The line's action is marked, not applied."
   (interactive)
+  (malebolge-mail--acts-directory)
   (let* ((plan (or malebolge-mail--plan
                    (user-error "No malebolge mail plan in this buffer")))
          (line (malebolge-mail--plan-line plan (malebolge-mail--line-at-point))))
@@ -1398,6 +1458,7 @@ Gnus must already be running.  The line's action is marked, not applied."
 Only in a staged move, archive or delete summary.  Each article is
 logged by the move hook (ok); those Gnus did not move are logged failed."
   (interactive)
+  (malebolge-mail--acts-directory)
   (let* ((stage (cdr (assoc gnus-newsgroup-name malebolge-mail--staged)))
          (path (and stage
                     (malebolge-mail--target-path
