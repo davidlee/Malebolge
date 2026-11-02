@@ -37,14 +37,26 @@
 ;; and the server name.  I/O happens only in reading JSON and the act
 ;; log, appending an act, listing plans, and the commands.
 ;;
-;; Gnus is not loaded until a link is followed.
+;; Gnus is not loaded until a link is followed or a line is opened.  RET
+;; on a line (`malebolge-mail-open-line') needs Gnus already running (it
+;; never starts it), requires the Gnus libraries it calls, and opens the
+;; line's messages, searched by exact Message-ID, as an ephemeral nnselect
+;; summary.  The line's action is marked on the matching articles in the
+;; snapshot's mailboxes, never applied; `B M' (`malebolge-mail-move', in
+;; those summaries only) moves the process-marked ones.  The acts the
+;; operator performs there are logged by a hook on
+;; `gnus-summary-article-move-hook' and after-advice on
+;; `gnus-request-set-mark' (active only while `nnselect-push-info' pushes a
+;; staged group); neither ever signals.
 ;;
 ;; Keys in `malebolge-mail-plan-mode':
 ;;   C-c C-o  follow the link at point (renderer-made links only)
 ;;   g        re-read the act log and re-render, keeping the line
 ;;   d        dismiss the plan (after confirmation, move it to dismissed/)
 ;;   q        bury the window
-;; RET is left unbound for staging a line (a later phase).
+;;   RET      stage the line at point in Gnus (`malebolge-mail-open-line')
+;; Keys in `malebolge-mail-staged-mode' (staged summaries):
+;;   B M      `malebolge-mail-move'.
 
 ;;; Code:
 
@@ -52,9 +64,39 @@
 (require 'json)
 (require 'ol)
 (require 'org)
+(require 'range)
 (require 'subr-x)
 
 (declare-function org-gnus-follow-link "ol-gnus" (&optional group article))
+
+;; Gnus is loaded lazily (`malebolge-mail--require-gnus'); these are its
+;; entry points and variables, declared so this file compiles without it.
+(declare-function gnus-alive-p "gnus-util" ())
+(declare-function gnus-group-read-ephemeral-group "gnus-group"
+                  (group method &optional activate quit-config request-only
+                         select-articles parameters number))
+(declare-function gnus-summary-limit "gnus-sum" (articles &optional pop))
+(declare-function gnus-summary-mark-article "gnus-sum"
+                  (&optional article mark no-expire))
+(declare-function gnus-summary-set-process-mark "gnus-sum" (article))
+(declare-function gnus-summary-move-article "gnus-sum"
+                  (&optional n to-newsgroup select-method action))
+(declare-function gnus-activate-group "gnus-start"
+                  (group &optional scan dont-check method dont-sub-check))
+(declare-function gnus-data-find "gnus-sum" (number))
+(declare-function gnus-data-header "gnus-sum" (data))
+(declare-function nnselect-article-group "nnselect" (article))
+(declare-function nnselect-article-number "nnselect" (article))
+(declare-function mail-header-id "nnheader" (header))
+(declare-function mail-header-number "nnheader" (header))
+(defvar gnus-newsgroup-name)
+(defvar gnus-newsgroup-articles)
+(defvar gnus-newsgroup-processable)
+(defvar gnus-summary-line-format)
+(defvar gnus-summary-article-move-hook)
+(defvar gnus-del-mark)
+(defvar gnus-unread-mark)
+(defvar gnus-ticked-mark)
 
 (defgroup malebolge-mail nil
   "Read and act on mail plans written by malebolge."
@@ -183,6 +225,9 @@ Zs, with no double quote and no backslash."
   '("move" "archive" "delete" "mark_read" "mark_unread" "flag" "unflag" "none")
   "Actions a plan line may carry.")
 
+(defconst malebolge-mail--move-actions '("move" "archive" "delete")
+  "Actions that move a message to the line's target mailbox.")
+
 (defconst malebolge-mail--rfc3339-regexp
   (concat "\\`"
           "\\([0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}"
@@ -296,7 +341,7 @@ WHAT names the field in the error."
       (malebolge-mail--invalid file "line number is not a positive integer"))
     (unless (and (stringp action) (member action malebolge-mail--actions))
       (malebolge-mail--invalid file "line action is not a known action"))
-    (if (member action '("move" "archive" "delete"))
+    (if (member action malebolge-mail--move-actions)
         (malebolge-mail--validate-target file target)
       (unless (eq target :null)
         (malebolge-mail--invalid
@@ -526,7 +571,7 @@ unflag change; those records say nothing about the line itself."
   "Non-nil when RECORD carries out ACTION for LINE."
   (let ((act (alist-get 'act record)))
     (cond
-     ((member action '("move" "archive" "delete"))
+     ((member action malebolge-mail--move-actions)
       (let ((path (malebolge-mail--target-path (alist-get 'target line))))
         (and (equal act "move")
              (stringp path)
@@ -620,9 +665,13 @@ One of `not_applied', `applied', `failed' or `varied', with
                   "")))
     (if (string-empty-p clean) "(no subject)" clean)))
 
+(defun malebolge-mail--real-group (server path)
+  "Return the Gnus group naming IMAP PATH on SERVER."
+  (concat "nnimap+" server ":" path))
+
 (defun malebolge-mail--group (message server)
   "Return the Gnus group naming MESSAGE's first mailbox on SERVER."
-  (concat "nnimap+" server ":" (car (alist-get 'mailboxes message))))
+  (malebolge-mail--real-group server (car (alist-get 'mailboxes message))))
 
 (defun malebolge-mail--link (line-number index message server)
   "Return a subject link for MESSAGE carrying `malebolge-mail-link'.
@@ -852,6 +901,7 @@ parent-mode hooks.  The plan and its file are buffer-local in
 (define-key malebolge-mail-plan-mode-map "g" #'malebolge-mail-refresh)
 (define-key malebolge-mail-plan-mode-map "d" #'malebolge-mail-dismiss)
 (define-key malebolge-mail-plan-mode-map "q" #'quit-window)
+(define-key malebolge-mail-plan-mode-map (kbd "RET") #'malebolge-mail-open-line)
 
 (defun malebolge-mail--line-at-point ()
   "Return the `malebolge-mail-line' number of the heading around point."
@@ -991,6 +1041,387 @@ new name comes from `malebolge-mail--plan-file', never from plan text."
            (malebolge-mail--act-record id nil nil "dismissed" nil nil "ok"
                                        "malebolge" (malebolge-mail--now)))
           (kill-buffer (current-buffer)))))))
+
+;;; Gnus: staging a plan line, capturing acts
+;;
+;; A plan line is opened as an ephemeral nnselect group that searches the
+;; line's messages by exact Message-ID.  The articles that are provably the
+;; snapshot's messages are "staged": the line's action is marked on them
+;; (nothing is applied; the operator uses stock Gnus keys, or `B M').  Acts
+;; the operator then performs are logged by two capture points, and neither
+;; may ever signal: an error there would abort the operator's Gnus move or
+;; push.
+
+(cl-defstruct (malebolge-mail--found
+               (:type list) (:copier nil)
+               (:constructor malebolge-mail--found-make
+                             (article message-id group uid)))
+  "An article of the search summary: Gnus number, Message-ID (no brackets),
+real group and UID in it."
+  article message-id group uid)
+
+(cl-defstruct (malebolge-mail--entry
+               (:type list) (:copier nil)
+               (:constructor malebolge-mail--entry-make
+                             (message-id article group uid)))
+  "A staged article: the line's MESSAGE-ID, the Gnus ARTICLE number in the
+staged summary, and its real GROUP and UID."
+  message-id article group uid)
+
+(cl-defstruct (malebolge-mail--stage
+               (:type list) (:copier nil)
+               (:constructor malebolge-mail--stage-make (plan-id line entries)))
+  "A staged plan line: the PLAN-ID, the validated LINE and its ENTRIES."
+  plan-id line entries)
+
+(defvar malebolge-mail--staged nil
+  "Alist from a staged summary's group name to its `malebolge-mail--stage'.
+Reopening a line replaces its entry.  It lasts the session.")
+
+(defvar malebolge-mail--via nil
+  "\"malebolge\" while `malebolge-mail-move' runs, else nil.
+Records say via \"malebolge\" then and via \"gnus\" otherwise.")
+
+(defvar malebolge-mail--moved nil
+  "Articles the move hook logged ok during the running `malebolge-mail-move'.")
+
+(defvar malebolge-mail--pushing nil
+  "The nnselect group whose marks `nnselect-push-info' is pushing, or nil.")
+
+;;;; Pure
+
+(defun malebolge-mail--query (message-ids)
+  "Return the raw IMAP query matching any of MESSAGE-IDS exactly.
+N ids give N-1 leading \"OR \" and N `HEADER Message-ID' terms.  Ids are
+sender-chosen, so each is re-checked here and an unusable id (or none)
+is an `error'."
+  (unless message-ids
+    (error "No Message-IDs to search for"))
+  (dolist (id message-ids)
+    (unless (malebolge-mail--message-id-p id)
+      (error "Unusable Message-ID: %S" id)))
+  (concat (apply #'concat (make-list (1- (length message-ids)) "OR "))
+          (mapconcat (lambda (id) (format "HEADER Message-ID \"<%s>\"" id))
+                     message-ids " ")))
+
+(defun malebolge-mail--snapshot-groups (message server)
+  "Return the Gnus groups of MESSAGE's snapshot mailboxes on SERVER."
+  (mapcar (lambda (path) (malebolge-mail--real-group server path))
+          (alist-get 'mailboxes message)))
+
+(defun malebolge-mail--group-spec (line server)
+  "Return the nnselect search group spec for LINE's messages on SERVER.
+It lists the union of their snapshot groups, first seen first."
+  (list (cons (concat "nnimap:" server)
+              (cl-remove-duplicates
+               (cl-mapcan (lambda (message)
+                            (malebolge-mail--snapshot-groups message server))
+                          (alist-get 'messages line))
+               :test #'equal :from-end t))))
+
+(defun malebolge-mail--stageable-p (found matches snapshot)
+  "Non-nil when FOUND may be staged.
+It must be in a SNAPSHOT group and the only one of MATCHES there."
+  (let ((group (malebolge-mail--found-group found)))
+    (and (member group snapshot)
+         (= 1 (cl-count group matches
+                        :key #'malebolge-mail--found-group :test #'equal)))))
+
+(defun malebolge-mail--classify (line articles server)
+  "Sort ARTICLES (`malebolge-mail--found' each) against LINE's messages.
+Message-IDs match exactly.  Return a plist: `:staged' entries (see
+`malebolge-mail--entry-make'); `:ambiguous' article numbers, which match
+but are not staged; `:shown' the numbers of every matching article; and
+`:not-found' the Message-IDs of messages with no matching article."
+  (let (staged ambiguous shown not-found)
+    (dolist (message (alist-get 'messages line))
+      (let* ((id (alist-get 'message_id message))
+             (matches (cl-remove-if-not
+                       (lambda (found)
+                         (equal (malebolge-mail--found-message-id found) id))
+                       articles))
+             (snapshot (malebolge-mail--snapshot-groups message server)))
+        (unless matches
+          (push id not-found))
+        (dolist (found matches)
+          (push (malebolge-mail--found-article found) shown)
+          (if (malebolge-mail--stageable-p found matches snapshot)
+              (push (malebolge-mail--entry-make
+                     id
+                     (malebolge-mail--found-article found)
+                     (malebolge-mail--found-group found)
+                     (malebolge-mail--found-uid found))
+                    staged)
+            (push (malebolge-mail--found-article found) ambiguous)))))
+    (list :staged (nreverse staged) :ambiguous (nreverse ambiguous)
+          :shown (nreverse shown) :not-found (nreverse not-found))))
+
+(defconst malebolge-mail--mark-acts
+  '(((read . add) . "mark_read") ((read . del) . "mark_unread")
+    ((tick . add) . "flag") ((tick . del) . "unflag"))
+  "Act for a (MARK . HOW) of a `gnus-request-set-mark' delta.")
+
+(defun malebolge-mail--set-mark-acts (action)
+  "Return the (UID . ACT) pairs of a `gnus-request-set-mark' ACTION.
+ACTION is a list of (RANGE add|del|set MARKS); `set' and marks other
+than read and tick give nothing."
+  (let (acts)
+    (dolist (delta action)
+      (pcase delta
+        (`(,range ,how ,marks)
+         (dolist (mark marks)
+           (when-let* ((act (alist-get (cons mark how) malebolge-mail--mark-acts
+                                       nil nil #'equal)))
+             (dolist (uid (range-uncompress range))
+               (push (cons uid act) acts)))))))
+    (nreverse acts)))
+
+(defun malebolge-mail--group-path (group)
+  "Return the text of GROUP after its method prefix, or nil."
+  (when-let* (((stringp group))
+              (colon (string-search ":" group)))
+    (substring group (1+ colon))))
+
+(defun malebolge-mail--stage-entry (stage article)
+  "Return STAGE's entry for ARTICLE, or nil."
+  (cl-find article (malebolge-mail--stage-entries stage)
+           :key #'malebolge-mail--entry-article))
+
+(defun malebolge-mail--staged-label (line)
+  "Return the short upper-case staged action for LINE, with its target."
+  (let ((path (malebolge-mail--target-path (alist-get 'target line))))
+    (concat (upcase (string-remove-prefix "mark_" (alist-get 'action line)))
+            (if path
+                (concat "→" (malebolge-mail--foreign-line path 255))
+              ""))))
+
+;;;; Logging
+
+(defun malebolge-mail--log (stage message-id act from to result via)
+  "Append an act record for MESSAGE-ID on STAGE's plan and line."
+  (malebolge-mail--append-act
+   (malebolge-mail--act-record
+    (malebolge-mail--stage-plan-id stage)
+    (alist-get 'line (malebolge-mail--stage-line stage))
+    message-id act from to result via (malebolge-mail--now))))
+
+(defun malebolge-mail--log-entry (stage entry act to result)
+  "Log ACT on staged ENTRY, from its real path to path TO, with RESULT.
+The via is `malebolge-mail--via', else \"gnus\"."
+  (malebolge-mail--log stage (malebolge-mail--entry-message-id entry) act
+                       (malebolge-mail--group-path
+                        (malebolge-mail--entry-group entry))
+                       to result (or malebolge-mail--via "gnus")))
+
+(defun malebolge-mail--log-not-found (stage message-ids)
+  "Log `not_found' for each of MESSAGE-IDS of STAGE's line.
+The act is the line's action, `move' for archive and delete."
+  (let* ((line (malebolge-mail--stage-line stage))
+         (action (alist-get 'action line)))
+    (dolist (id message-ids)
+      (malebolge-mail--log
+       stage id (if (member action malebolge-mail--move-actions) "move" action)
+       nil (malebolge-mail--target-path (alist-get 'target line))
+       "not_found" "malebolge"))))
+
+;;;; Capture
+
+(defmacro malebolge-mail--never-signal (&rest body)
+  "Run BODY, turning any error into a `display-warning'.
+Capture runs inside Gnus's move and push, which an error would abort."
+  (declare (indent 0) (debug t))
+  `(condition-case err
+       (progn ,@body)
+     (error
+      (display-warning
+       'malebolge-mail
+       (format "Could not capture a mail act: %s" (error-message-string err))
+       :warning))))
+
+(defun malebolge-mail--on-move (action header from to _method)
+  "Log an ok `move' when ACTION moved a staged article out of group FROM.
+This is a `gnus-summary-article-move-hook' function; HEADER is the
+article's, TO the group it went to."
+  (malebolge-mail--never-signal
+    (when-let* (((eq action 'move))
+                (stage (cdr (assoc from malebolge-mail--staged)))
+                (article (mail-header-number header))
+                (entry (malebolge-mail--stage-entry stage article)))
+      (malebolge-mail--log-entry stage entry "move"
+                                 (malebolge-mail--group-path to) "ok")
+      (when malebolge-mail--via
+        (push article malebolge-mail--moved)))))
+
+(defun malebolge-mail--bind-pushing (push-info group)
+  "Call PUSH-INFO on GROUP with `malebolge-mail--pushing' bound to GROUP.
+Around advice for `nnselect-push-info'."
+  (let ((malebolge-mail--pushing group))
+    (funcall push-info group)))
+
+(defun malebolge-mail--on-set-mark (group action)
+  "Log the marks of ACTION set on GROUP for staged articles being pushed.
+After advice for `gnus-request-set-mark'; it only acts inside
+`nnselect-push-info' of a staged group."
+  (malebolge-mail--never-signal
+    (when-let* ((stage (and malebolge-mail--pushing
+                            (cdr (assoc malebolge-mail--pushing
+                                        malebolge-mail--staged)))))
+      (pcase-dolist (`(,uid . ,act) (malebolge-mail--set-mark-acts action))
+        (dolist (entry (malebolge-mail--stage-entries stage))
+          (when (and (equal (malebolge-mail--entry-group entry) group)
+                     (eql (malebolge-mail--entry-uid entry) uid))
+            (malebolge-mail--log-entry stage entry act nil "ok")))))))
+
+(defun malebolge-mail--install-capture ()
+  "Install the move hook and the push and set-mark advice, once."
+  (add-hook 'gnus-summary-article-move-hook #'malebolge-mail--on-move)
+  (advice-add 'nnselect-push-info :around #'malebolge-mail--bind-pushing)
+  (advice-add 'gnus-request-set-mark :after #'malebolge-mail--on-set-mark))
+
+;;;; Staged summaries
+
+(defun gnus-user-format-function-M (header)
+  "Gnus `%uM' summary column: the staged action of HEADER's article, or \"\".
+The name is Gnus's convention for the user format character M."
+  (or (when-let* ((stage (cdr (assoc gnus-newsgroup-name malebolge-mail--staged)))
+                  ((malebolge-mail--stage-entry
+                    stage (mail-header-number header))))
+        (malebolge-mail--staged-label (malebolge-mail--stage-line stage)))
+      ""))
+
+(defvar-keymap malebolge-mail-staged-mode-map
+  :doc "Keymap for `malebolge-mail-staged-mode'."
+  "B M" #'malebolge-mail-move)
+
+(define-minor-mode malebolge-mail-staged-mode
+  "Minor mode of a summary that stages a mail plan line.
+It binds \\`B M' to `malebolge-mail-move'."
+  :lighter " Staged"
+  :keymap malebolge-mail-staged-mode-map)
+
+(defun malebolge-mail--require-gnus ()
+  "Load the Gnus libraries the commands call; refuse unless Gnus runs.
+Gnus is never started from here."
+  (require 'gnus-util)
+  (unless (gnus-alive-p)
+    (user-error "Start Gnus first (M-x gnus), then open the plan line"))
+  (require 'gnus-sum)
+  (require 'gnus-search)
+  (require 'nnselect))
+
+(defun malebolge-mail--group-parameters (line)
+  "Return the ephemeral group parameters searching LINE's messages.
+The summary line format is evaluated by Gnus, so it is built from the
+operator's own format only, never from plan text."
+  (let ((query (malebolge-mail--query
+                (mapcar (lambda (message) (alist-get 'message_id message))
+                        (alist-get 'messages line))))
+        (groups (malebolge-mail--group-spec line malebolge-mail-server)))
+    (list (cons 'nnselect-specs
+                (list (cons 'nnselect-function 'gnus-search-run-query)
+                      (cons 'nnselect-args
+                            (list (cons 'search-query-spec
+                                        (list (cons 'query query)))
+                                  (cons 'search-group-spec groups)))))
+          (cons 'nnselect-artlist nil)
+          (list 'gnus-summary-line-format
+                (concat "%uM " gnus-summary-line-format)))))
+
+(defun malebolge-mail--found-articles ()
+  "Return a `malebolge-mail--found' for each article of the current summary."
+  (cl-loop for article in gnus-newsgroup-articles
+           for data = (gnus-data-find article)
+           when data
+           collect (malebolge-mail--found-make
+                    article
+                    (string-remove-suffix
+                     ">" (string-remove-prefix
+                          "<" (or (mail-header-id (gnus-data-header data))
+                                  "")))
+                    (nnselect-article-group article)
+                    (nnselect-article-number article))))
+
+(defun malebolge-mail--stage-mark (action article)
+  "Stage ACTION on ARTICLE in the current summary, applying nothing."
+  (pcase action
+    ("mark_read" (gnus-summary-mark-article article gnus-del-mark t))
+    ((or "mark_unread" "unflag")
+     (gnus-summary-mark-article article gnus-unread-mark t))
+    ("flag" (gnus-summary-mark-article article gnus-ticked-mark t))
+    ((pred (lambda (name) (member name malebolge-mail--move-actions)))
+     (gnus-summary-set-process-mark article))))
+
+(defun malebolge-mail--open-stage (plan-id line)
+  "Open LINE of plan PLAN-ID as a staged summary and log what is missing."
+  (let* ((group (gnus-group-read-ephemeral-group
+                 (format "malebolge-%s-%d" plan-id (alist-get 'line line))
+                 (list 'nnselect "nnselect") nil nil nil nil
+                 (malebolge-mail--group-parameters line)))
+         (result (malebolge-mail--classify
+                  line (and group (malebolge-mail--found-articles))
+                  malebolge-mail-server))
+         (stage (malebolge-mail--stage-make
+                 plan-id line (plist-get result :staged))))
+    (when group
+      (setf (alist-get group malebolge-mail--staged nil nil #'equal) stage)
+      (gnus-summary-limit (plist-get result :shown))
+      (dolist (entry (malebolge-mail--stage-entries stage))
+        (malebolge-mail--stage-mark (alist-get 'action line)
+                                    (malebolge-mail--entry-article entry)))
+      (malebolge-mail-staged-mode 1))
+    (malebolge-mail--log-not-found stage (plist-get result :not-found))
+    (message "malebolge-mail: %d not found, %d ambiguous (shown, not staged)"
+             (length (plist-get result :not-found))
+             (length (plist-get result :ambiguous)))))
+
+(defun malebolge-mail--plan-line (plan number)
+  "Return PLAN's line numbered NUMBER, or nil."
+  (cl-find number (alist-get 'lines plan)
+           :key (lambda (line) (alist-get 'line line))))
+
+;;;###autoload
+(defun malebolge-mail-open-line ()
+  "Stage the plan line at point in a Gnus summary of its messages.
+Gnus must already be running.  The line's action is marked, not applied."
+  (interactive)
+  (let* ((plan (or malebolge-mail--plan
+                   (user-error "No malebolge mail plan in this buffer")))
+         (line (malebolge-mail--plan-line plan (malebolge-mail--line-at-point))))
+    (unless line
+      (user-error "Point is not on a plan line"))
+    (malebolge-mail--require-gnus)
+    (malebolge-mail--install-capture)
+    (malebolge-mail--open-stage (alist-get 'id plan) line)))
+
+(defun malebolge-mail-move ()
+  "Move the process-marked articles of the staged line to its target.
+Only in a staged move, archive or delete summary.  Each article is
+logged by the move hook (ok); those Gnus did not move are logged failed."
+  (interactive)
+  (let* ((stage (cdr (assoc gnus-newsgroup-name malebolge-mail--staged)))
+         (path (and stage
+                    (malebolge-mail--target-path
+                     (alist-get 'target (malebolge-mail--stage-line stage))))))
+    (unless path
+      (user-error "This is not a staged move, archive or delete summary"))
+    (unless gnus-newsgroup-processable
+      (user-error "Process-mark the articles to move first"))
+    (let ((target (malebolge-mail--real-group malebolge-mail-server path)))
+      (unless (gnus-activate-group target)
+        (user-error "Gnus cannot open the target group %s" target))
+      (let ((entries (cl-remove-if-not
+                      (lambda (entry)
+                        (memq (malebolge-mail--entry-article entry)
+                              gnus-newsgroup-processable))
+                      (malebolge-mail--stage-entries stage)))
+            (malebolge-mail--via "malebolge")
+            (malebolge-mail--moved nil))
+        (unwind-protect
+            (gnus-summary-move-article nil target)
+          (dolist (entry entries)
+            (unless (memq (malebolge-mail--entry-article entry)
+                          malebolge-mail--moved)
+              (malebolge-mail--log-entry stage entry "move" path "failed"))))))))
 
 (provide 'malebolge-mail)
 

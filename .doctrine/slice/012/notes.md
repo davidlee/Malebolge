@@ -113,6 +113,12 @@ One line per envelope decision: phase · what · why · tier (decided / deferred
 - PHASE-05 · C-u label shows raw `created_at` (ms) instead of minutes · minute labels collide · decided
 - seat · F-3 (plans dir jail-writable; symlink hole) escalated to operator for a choice before PHASE-07: (a) move acts.jsonl + dismissed/ out of the jail-bound dir, (b) bind plans dir read-only + separate daemon drop, (c) accept the race with PHASE-05's symlink refusals (interim state). C4 proceeds: PHASE-06 appends via malebolge-mail--append-act and must not change the act log's location. · escalated
 - seat · 2026-11-03 operator chose F-3 option (a): DEC-119 (supersedes DEC-111's move) — act log in an Emacs-owned dir outside any jail, dismiss = act record; PHASE-09 appended between PHASE-06 and PHASE-07; PHASE-07/EN-3 added · user ruling, recorded
+- PHASE-06 · an ephemeral open that returns nil logs every line message not_found · Gnus opens nothing when no article matches; a failed open would also read `failed` until the line is reopened · decided (flag for audit)
+- PHASE-06 · not_found record: from null, to = target path on move/archive/delete lines, via malebolge · design sec-8 leaves from/to open for not_found · decided
+- PHASE-06 · move hook finds the staged entry by article number (mail-header-number), not Message-ID · exact when one message sits in two snapshot mailboxes · decided (flag for audit)
+- PHASE-06 · malebolge-mail-move refuses when nothing is process-marked; unstaged process-marked articles move but are not logged; failed sweep in unwind-protect · Gnus would otherwise move the current article; a signalling move must still log failed · decided
+- PHASE-06 · B M via buffer-local minor mode malebolge-mail-staged-mode; quit-config left to Gnus's default; staged label e.g. ARCHIVE→Archive / READ · design leaves these phase-tuned (PHASE-08) · decided
+- PHASE-06 · query builder re-checks every id with malebolge-mail--message-id-p and errors on an empty list · sender-chosen ids reach a raw IMAP query (trust boundary) · decided
 
 ## Implementation passes
 
@@ -125,3 +131,5 @@ One line per envelope decision: phase · what · why · tier (decided / deferred
 - PHASE-05 · pi implement ×2 concurrent from one spec (tests; code) · test file 46 tests, code 982 lines · $0.13 + $0.16 · both green first pass; the test run saw the code mid-run (it landed first), so I ran my own mutations: one weak test (other-line records used other message ids) strengthened
 - PHASE-05 · Opus (general-purpose, read-only) · trust-boundary review of reader/renderer/mode · F-1..F-10: text rules and link property sound (19-subject fuzz); holes in org's own opening (mouse-3, TAB, direct calls bypass remaps), inline Babel via C-c C-c, symlinks in the jail-writable plans dir, loose reader, display tricks, operator mode hooks — all accepted and fixed
 - PHASE-05 · pi implement (continuation) · review fixes, 13 new tests red first · $0.17, hit the request ceiling with one test wrong (a `let` inside the buffer bound the buffer-local babel guard away) — fixed by me; negative controls on every fix caught
+- PHASE-06 · Sonnet (capsule-worker) #1 · red tests (+658 lines, 25 tests) from phase-06-spec.md · cut off by an API billing error 2026-10-31 before code; its test file was swept into SL-013's commit 9518f0a
+- PHASE-06 · Sonnet (capsule-worker) #2 · implementation to green, no test changes, stubs checked against staged Gnus 31.1 · green first pass; byte-compile caught a name clash with a cl-defstruct accessor · negative controls: 8 mutations (id re-check, snapshot rule, duplicate rule, pushing gate, never-signal, set delta, moved tracking, group match) each caught; one equivalent mutant replaced by a stronger one. I added a nil Message-ID guard.
