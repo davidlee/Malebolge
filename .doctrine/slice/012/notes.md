@@ -112,6 +112,7 @@ One line per envelope decision: phase · what · why · tier (decided / deferred
 - PHASE-05 · review F-6: reader requires keys present, target iff move/archive/delete, null rationale iff none, one `none` line last, withheld reason enum · design sec-3 types; an archive line with no target must not reach Gnus (PHASE-06) · decided
 - PHASE-05 · C-u label shows raw `created_at` (ms) instead of minutes · minute labels collide · decided
 - seat · F-3 (plans dir jail-writable; symlink hole) escalated to operator for a choice before PHASE-07: (a) move acts.jsonl + dismissed/ out of the jail-bound dir, (b) bind plans dir read-only + separate daemon drop, (c) accept the race with PHASE-05's symlink refusals (interim state). C4 proceeds: PHASE-06 appends via malebolge-mail--append-act and must not change the act log's location. · escalated
+- seat · 2026-11-03 operator chose F-3 option (a): DEC-119 (supersedes DEC-111's move) — act log in an Emacs-owned dir outside any jail, dismiss = act record; PHASE-09 appended between PHASE-06 and PHASE-07; PHASE-07/EN-3 added · user ruling, recorded
 
 ## Implementation passes
 

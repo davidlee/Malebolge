@@ -1,0 +1,33 @@
+schema = "doctrine.knowledge"
+version = 1
+
+id = 119
+slug = "act-log-outside-the-jail-bind"
+title = "Emacs keeps the act log outside the jail-bound plans directory; dismissing is an act record, not a file move"
+record_kind = "decision"
+status = "accepted"
+created = "2026-11-02"
+updated = "2026-11-02"
+tags = []
+
+[facet]                         # every field typed; seeded empty (captured later)
+context = "SL-012 PHASE-05 review F-3: the room jail binds the plans directory read-write (DEC-110), and Emacs wrote into it (acts.jsonl appends, renames into dismissed/). A process in the jail could plant symlinks to redirect those writes with the operator's rights (from PHASE-06 on, with sender-chosen Message-IDs in the content), and could rewrite or delete the act log, falsifying line status. PHASE-05's symlink refusals leave a check-then-act race (RSK-004) and do nothing for log tampering."
+choice = "The jail needs only to create plan files, so Emacs writes nothing in the jail-bound plans directory. The act log acts.jsonl lives in a separate Emacs-owned directory that is not bound into any jail (e.g. ~/.local/state/malebolge/mail-acts). Dismissing a plan appends a dismissed act record and moves no file; the plan list hides plans that have one. Plan files stay immutable and line status still derives from the act log (DEC-111's other terms stand)."
+alternatives = ["Bind the plans directory read-only and give the daemon a separate write-only drop with a host-side mover: more moving parts; the drop is still jail-writable", "Keep the act log in the plans directory with PHASE-05's symlink refusals: a residual race and no protection of the log's integrity"]
+rationale = "Removes the whole class (redirected writes and log tampering) rather than guarding it; the jail keeps exactly the access it needs; PHASE-05's symlink refusals and RSK-004 become unnecessary."
+consequences = ["Emacs gains a setting for the act-log directory", "malebolge-mail-dismiss appends only; dismissed/ is gone", "PHASE-05's symlink refusals are removed and RSK-004 closes", "A new SL-012 phase lands this before PHASE-07 wires the jail; PHASE-07 binds only the plans directory", "design sec-4/sec-6/sec-8 and DEC-110's layout text are corrected at reconcile"]
+decided_by = "user (chose option (a) of three the agent laid out, 2026-11-03)"
+decided_on = "2026-11-03"
+
+[evidence]                      # free-text citations (supports / contradicts / notes)
+supports    = []
+contradicts = []
+notes       = []
+
+[relationships]                 # verb-written edges (set by doctrine supersede)
+supersedes    = ["DEC-111"]   # record ids this one replaces (set by doctrine supersede)
+superseded_by = []   # set on superseded predecessor (verb-written)
+
+[[relation]]
+label = "shapes"
+target = "SL-012"

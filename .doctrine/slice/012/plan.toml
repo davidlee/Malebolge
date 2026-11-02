@@ -173,12 +173,33 @@ specs        = []
 requirements = []
 
 [[phase]]
+id        = "PHASE-09"
+name      = "Elisp: the act log leaves the jail-bound plans directory (DEC-119)"
+objective = "Emacs writes nothing in the jail-bound plans directory: the act log lives in its own Emacs-owned directory, and dismissing a plan appends a dismissed act record instead of moving the file (DEC-119, superseding DEC-111's move)."
+entrance_criteria = [
+  { id = "EN-1", text = "PHASE-05 and PHASE-06 completed; DEC-119 accepted." },
+]
+exit_criteria = [
+  { id = "EX-1", text = "A new setting (e.g. malebolge-mail-acts-directory) names the act-log directory; every act-log read and append uses it; Emacs never writes in malebolge-mail-plans-directory. With the setting unset, commands that would log refuse with an explicit message (no silent fallback into the plans directory)." },
+  { id = "EX-2", text = "malebolge-mail-dismiss, after confirmation, appends one dismissed record and moves no file; `M-x malebolge-mail-plan` (newest valid plan) and any plan list skip plans with a dismissed record; nothing reads or creates dismissed/." },
+  { id = "EX-3", text = "PHASE-05's symlink refusals on acts.jsonl and dismissed/ are removed with their tests; RSK-004 is closed citing DEC-119." },
+  { id = "EX-4", text = "Module commentary and docstrings describe the two directories; `just ert` green, byte-compile clean under `emacs -Q`." },
+]
+verification = [
+  { id = "VT-1", expects = "act records append to the act-log directory and none to the plans directory; an unset act-log directory refuses", test_file = "test/malebolge-mail-ert.el", keywords = ["malebolge-mail-acts-directory"], waived = false },
+  { id = "VT-2", expects = "dismiss appends a dismissed record, leaves the plan file in place, and the newest-plan lookup then skips it", test_file = "test/malebolge-mail-ert.el", keywords = ["malebolge-mail-dismiss", "dismissed"], waived = false },
+]
+specs        = []
+requirements = []
+
+[[phase]]
 id        = "PHASE-07"
 name      = "Jail bind, docs, persona draft, live run"
 objective = "Make it reachable in the real room: the jail binds and sets MALEBOLGE_MAIL_PLANS (design sec-4, sec-9), docs correct the tool count and describe the plans directory, the persona sentence is drafted for the operator, and the operator runs the end-to-end check (design sec-11 'Live')."
 entrance_criteria = [
   { id = "EN-1", text = "PHASE-04 and PHASE-06 completed." },
   { id = "EN-2", text = "Re-grep `mkJailedMalebolge` in ~/dev/satan/flake.nix and the malebolge feature in ~/flakes/features/satan/malebolge.nix; the operator agrees to the cross-repo edits before they are made." },
+  { id = "EN-3", text = "PHASE-09 completed (DEC-119): the jail binds only the plans directory; the act-log directory is never bound into any jail, and ~/flakes passes it to Emacs, not the jail." },
 ]
 exit_criteria = [
   { id = "EX-1", text = "~/dev/satan flake.nix binds the plans directory read-write into the room jail and sets MALEBOLGE_MAIL_PLANS; ~/flakes passes the directory (suggested ~/.local/state/malebolge/mail-plans). The host directory exists before the jail starts (a bind of a missing source fails): the ~/flakes change creates it (mode 0700) before the service starts, e.g. a systemd tmpfiles rule or an ExecStartPre mkdir, whichever the feature's existing binds use. Each committed in its own repo." },

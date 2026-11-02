@@ -74,3 +74,10 @@ PHASE-01 probe (VH) ─┬─► 02 plans.ts ─► 03 store+config ─► 04 ma
 - `gnus-user-format-function-M` (design sec-7) is a global name; the
   operator's `dl-gnus.el` defines no user format function today. Revisit at
   PHASE-08 if it collides.
+- **PHASE-09 added 2026-11-03 (DEC-119).** PHASE-05's review (F-3) found
+  Emacs writing into the jail-writable plans directory. The operator chose to
+  move the act log to an Emacs-owned directory and make dismissing an act
+  record. PHASE-09 runs after PHASE-06 (it touches the same act-log helpers)
+  and before PHASE-07, which now binds only the plans directory
+  (PHASE-07/EN-3). Design sec-4/sec-6/sec-8 and DEC-110's layout text are
+  corrected at reconcile.
