@@ -80,7 +80,7 @@ whole with its persona.
   the same list without them (DEC-100); `bookmarks` is on both profiles
   (DEC-055). `mail` names none of `coding-tools`, `grep`, `satan`, `tasks` or
   `bookmarks`: the interactive toolset never includes mail, and a mail
-  conversation holds nothing but the five `mail_*` tools, the conversation
+  conversation holds nothing but the seven `mail_*` tools, the conversation
   section and its own persona.
 - The name is a closed type, `Toolset = "interactive" | "mail" | "job"`, so
   a name outside the catalogue does not compile.
@@ -136,9 +136,11 @@ code, opens the harness with no index and stores no name.
 
 ## Mail
 
-Mail reaches a conversation only through the `mail` toolset: five read-only
-tools (`mail_new`, `mail_read`, `mail_thread`, `mail_list`, `mail_mailboxes`)
-over a `MailSource` port.
+Mail reaches a conversation only through the `mail` toolset: six tools that
+read (`mail_new`, `mail_read`, `mail_thread`, `mail_list`, `mail_mailboxes`,
+and `mail_report`, which only adds to the daemon's in-memory withheld set)
+over a `MailSource` port, and `mail_propose`, which writes a plan
+([Mail plans](#mail-plans)). None changes mail.
 
 **Port.** `MailSource { mailboxes, list, read, readAfter, thread }`
 (`src/mail/source.ts`) returns validated envelopes; the tools clamp their
@@ -163,8 +165,9 @@ adapter in tests.
   passes the schema, with ids, cursors and `received_at` checked; arity is
   one envelope, except `read --after`, which prints 0 to `limit`. A breach is
   `screwtape contract violation: <what>`, from a fixed vocabulary.
-- Every tool is replay-safe: reading mail changes nothing, so an interrupted
-  call reruns after a restart.
+- The six read tools are replay-safe: reading mail changes nothing, so an
+  interrupted call reruns after a restart. `mail_propose` is replay-unsafe: a
+  rerun would write a second plan.
 
 | outcome | model sees |
 |---|---|
@@ -204,6 +207,51 @@ set`, and a relative path is `<NAME> must be an absolute path, not "…"`.
   read-write (a WAL reader writes `-wal`/`-shm` beside it; screwtape
   DEC-031). `~/flakes` `features/satan/malebolge.nix` passes it the
   `services.screwtape` module's `package`, `configFile` and `storeDir`.
+
+### Mail plans
+
+`mail_propose` turns the agent's proposal into one immutable plan file; Emacs
+(`emacs/malebolge-mail.el`) renders it and the operator acts on it in Gnus
+(DEC-110, DEC-119).
+
+```
+ daemon (room jail)                       Emacs (host)
+ mail_propose                             malebolge-mail-plan
+   │ reads each message (store)             │ validate, render (org-derived)
+   │ classifies, adds withheld              │ RET: ephemeral nnselect summary,
+   ▼                                        │      Message-ID search, stage marks
+ MALEBOLGE_MAIL_PLANS/<id>.json ──read───▶  │ gnus hooks + advice capture acts
+   (jail: read-write)                       ▼
+                                          malebolge-mail-acts-directory/acts.jsonl
+                                            (never in a jail)
+```
+
+- **The write** (`src/mail/plans.ts` pure, `src/mail/plan-store.ts` I/O): the
+  tool reads every named message from the store, takes its one usable
+  Message-ID, and adds mail the policy withheld from the agent to the plan
+  itself. The store writes `.<id>.json.tmp` (`wx`, 0600) and links it to
+  `<id>.json`, so an existing plan is never replaced; the directory is created
+  0700. A failure reports the errno code only.
+- **`MALEBOLGE_MAIL_PLANS`** (`src/config.ts` `mailPlansOf`): read only when
+  the profile allows `mail`; absolute; refused at start if it is at or under
+  one of SATAN's read roots (the corpus, the state root, `~/notes`). Unset
+  leaves `mail_propose` refusing each call.
+- **In the jail:** satan's `mkJailedMalebolge` takes `mailPlans`, creates the
+  directory (0700) before the jail starts, sets the variable and binds it
+  read-write. `~/flakes` `features/satan/malebolge.nix` passes
+  `~/.local/state/malebolge/mail-plans`. The act directory is never bound.
+- **Trust.** The plans directory is agent-writable, so Emacs treats every plan
+  as untrusted: it validates the shape, passes every string through
+  `malebolge-mail--foreign-line` and `malebolge-mail--org-safe`, follows only
+  links it built (by text property, never buffer text), refuses Babel, and
+  runs none of the operator's org hooks. Emacs never writes the plans
+  directory. What the operator did, dismissals included, goes to
+  `acts.jsonl` in the Emacs-owned act directory, so the agent cannot forge an
+  `applied`.
+- **Capture.** Acts are recorded from `gnus-summary-article-move-hook`, an
+  `:around` advice on `nnselect-push-info` and an `:after` advice on
+  `gnus-request-set-mark`, whichever command made them; `g` in the plan
+  re-reads the log and tags each line `applied` or `varied`.
 
 ## Bookmarks
 

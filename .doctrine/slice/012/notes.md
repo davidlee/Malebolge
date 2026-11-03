@@ -132,6 +132,8 @@ One line per envelope decision: phase · what · why · tier (decided / deferred
 - PHASE-06 · EX-8: the `%uM` label goes last (before the format's trailing newline: `malebolge-mail--staged-line-format`), so Gnus's mark columns are those of the operator's own format; fixed width rejected (truncates long targets) · decided
 - PHASE-06 · EX-9: not in malebolge-mail code. Reproduced in `emacs -Q -nw`: Emacs prefixes `funcall-interactively:` only when the failing op is in the body of a byte- or native-compiled command; malebolge-mail.el loads from source in the operator's Emacs (no .elc/.eln), where an error under open-line would be prefixed with one of its own functions or `let*:`. Candidates (a compiled Gnus, org or meow command around the first open) and the debug-on-error step in ISS-011 · deferred
 - PHASE-06 · added a test that a live summary is reused only for its own plan and line (a mutation dropping the plan/line match survived the worker's tests) · decided
+- PHASE-07 · EX-2/VA-1: README.md (MALEBOLGE_MAIL_PLANS row, seven tools with mail_report and mail_propose, new § Mail plans: flow, setup, key table, meow motion line) and docs/internals.md (§ Mail six read tools + mail_propose, replay-unsafe, new § Mail plans: write, variable, jail bind, trust, capture). VA-1 greps clean; `just check` exit 0 · decided
+- PHASE-07 · VH-1 passed: operator reran on a fresh plan after the PHASE-06 reopen fixes ("yeah rerun passes", 2026-11-03). EX-1 (commits satan 82e57bb, ~ 683ca044), EX-3 (operator edited prompts/mail.txt) met earlier · evidence
 
 ## Implementation passes
 

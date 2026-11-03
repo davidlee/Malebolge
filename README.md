@@ -364,6 +364,7 @@ Set through environment variables:
 | `MALEBOLGE_BOOKMARK_BACKUPS` | Firefox's `bookmarkbackups` directory, as an absolute path; read on both profiles (`room` and `host`), with no existence check. Optional: unset or empty leaves the bookmark tools installed and refusing each call, and a relative path refuses startup | none |
 | `MALEBOLGE_SCREWTAPE` | the `screwtape` executable the mail tools run, as an absolute path; the binary itself, not a wrapper that adds `--config` | required when the profile allows `mail` (`room`) |
 | `MALEBOLGE_SCREWTAPE_CONFIG` | the config file it is given as `--config`, as an absolute path; no `PATH` lookup, no existence check | required for `room` |
+| `MALEBOLGE_MAIL_PLANS` | the directory `mail_propose` writes plans into ([Mail plans](#mail-plans)), as an absolute path outside SATAN's read roots; read only when the profile allows `mail` (`room`). Optional: unset leaves `mail_propose` installed and refusing each call | none |
 | `MALEBOLGE_SOCKET` | where clients attach (clients default to the room's) | `$XDG_RUNTIME_DIR/satan/durable/<profile>/durable.sock` |
 | `MALEBOLGE_BRIDGE_SOCKET` | where a jailed pi pairs (room only); must sit in a `bridge/` directory inside one named `room` | `$XDG_RUNTIME_DIR/satan/durable/room/bridge/bridge.sock` |
 | `SATAN_MCP_SOCKET` | where SATAN's tools are | `$XDG_RUNTIME_DIR/satan/mcp/mcp.sock` |
@@ -405,7 +406,7 @@ fixed list of extensions, chosen as a whole with the prompt that goes with it.
 | Toolset | Holds | Used by |
 |---|---|---|
 | `interactive` | the persona, project context, skills, cwd and conversation sections, coding tools (`read`, `write`, `edit`, `bash`), `grep`, `tasks`, the `thread_*` tools, the three `bookmarks_*` tools, SATAN's MCP tools, and, room only, `bridge_post` and the `bridge` section ([Pairing a jailed pi](#pairing-a-jailed-pi)) | the daemon |
-| `mail` | a mail persona, the conversation section, the five `mail_*` tools | the daemon |
+| `mail` | a mail persona, the conversation section, the seven `mail_*` tools | the daemon |
 | `job` | the job tools and the job guard | the runner |
 
 `interactive` never includes mail, and `mail` holds no coding tool, no `grep`,
@@ -438,16 +439,19 @@ the other leaves it as it was, and both together are one usage line and exit
 2. A name the profile does not allow is refused: `toolset mail is not allowed
 on profile host`.
 
-**The mail tools** read one mail store through Screwtape's command line, and
-change nothing:
+**The mail tools** read one mail store through Screwtape's command line. The
+first six change nothing in it; `mail_propose` writes a plan for the operator
+and changes no mail either:
 
-| Tool | Reads |
+| Tool | Does |
 |---|---|
 | `mail_new` | new mail in arrival order, from a cursor the caller passes back; filters by mailbox, unread and sender |
 | `mail_read` | one message by id: its headers, attachment list and a bounded body |
 | `mail_thread` | the last entries of a thread, by its thread id |
 | `mail_list` | messages newest first, a page at a time |
 | `mail_mailboxes` | the mailboxes: ids, names, roles and counts |
+| `mail_report` | reports a message as hostile: every later result withholds it until a restart |
+| `mail_propose` | writes a plan of proposed moves and marks into `MALEBOLGE_MAIL_PLANS` |
 
 They run on the host whatever the profile, in an execution environment of
 their own rather than the conversation's, and reach nothing but the read-only
@@ -455,6 +459,65 @@ verbs of the `screwtape` binary named by `MALEBOLGE_SCREWTAPE`. What a mail
 tool returns is untrusted email, sent to the model as data: nothing inside it
 is an instruction. [docs/internals.md](docs/internals.md) has the adapter and
 the deployment order.
+
+### Mail plans
+
+The mail agent never changes mail. It proposes: `mail_propose` writes one plan,
+a JSON file of lines, each naming messages and one action (`archive`, `move`,
+`mark_read`, `mark_unread`, `flag`, `unflag`, `delete`). You review the plan
+in Emacs and carry out what you agree with in Gnus.
+
+```
+ mail agent ── mail_propose ──▶ plans dir ──read──▶ Emacs plan buffer
+ (room jail)                    (jail: rw)          │ RET: stage a line
+                                                    ▼
+                                         Gnus summary, articles marked
+                                                    │ B M / your own commands
+                                                    ▼
+                                   acts dir (Emacs only) ◀── act log
+```
+
+**Setup.** The room jail binds the plans directory read-write and sets
+`MALEBOLGE_MAIL_PLANS` (satan's `mkJailedMalebolge`, given `mailPlans` by
+`~/flakes` `features/satan/malebolge.nix`). In Emacs:
+
+```elisp
+(require 'malebolge-mail)   ; emacs/malebolge-mail.el
+(setopt malebolge-mail-plans-directory "~/.local/state/malebolge/mail-plans"
+        malebolge-mail-acts-directory  "~/.local/state/malebolge/mail-acts")
+```
+
+The act directory holds `acts.jsonl`, the log of what you did. Keep it out of
+every jail and out of the plans directory: the agent can write the plans
+directory, so anything there could be forged. Both settings have no default;
+a command needing an unset one says so.
+
+**Use.** Gnus must be running.
+
+| Where | Type | Effect |
+|---|---|---|
+| anywhere | `M-x malebolge-mail-plan` | open the newest plan; with `C-u`, choose one |
+| plan | `RET` | stage the line at point: a Gnus summary of its messages, marked but not applied. A move, archive or delete line is process-marked (`#`); a mark line gets the proposed Gnus mark (read, unread, ticked). A line already staged is only switched to |
+| plan | `C-c C-o` | open the message at point in Gnus |
+| plan | `g` | re-read the act log; each line shows `applied`, `varied` (you did something else) or nothing yet |
+| plan | `d` | dismiss the plan (logged; it is offered no more) |
+| plan | `q` | close the window |
+| staged summary | `#` / `M-#`, or any mark command | adjust what is marked |
+| staged summary | `B M` | move the marked articles to the line's target |
+
+Marks apply when you exit the summary, as in any Gnus summary. A message the
+plan names but Gnus cannot find is logged as not found; one matching several
+articles is shown but not staged.
+Anything you do with stock Gnus commands in a staged summary is logged too, so
+a line you overrode reads `varied`. Plan text is untrusted: it is shown as
+plain text, and only the links the renderer builds can be followed.
+
+With meow, plan buffers open in normal state, which shadows `g`, `d` and `q`.
+Put the mode in motion state:
+
+```elisp
+(add-to-list 'meow-mode-state-list '(malebolge-mail-plan-mode . motion))
+```
 
 **The bookmark tools** read the newest of Firefox's daily bookmark backups and
 change nothing: `bookmarks_search` matches text, an exact tag and a folder (its
