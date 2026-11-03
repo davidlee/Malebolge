@@ -32,7 +32,7 @@ Doctrine records and the config fix are uncommitted. No project gate was run.
 
 ## Harvest
 <!-- single-copy: updated in place each harvest; ids only, never restated content -->
-fresh-as-of: 2026-11-03 · audit (RV-033) · 447188c
+fresh-as-of: 2026-11-03 · audit (RV-033) · df542d7
 
 ### Produced
 
