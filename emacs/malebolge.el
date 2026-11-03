@@ -142,7 +142,7 @@ symbol `absent', the symbol `null' or a path string; and `:timer'.")
 
 (defconst malebolge--draft-key-summary
   (concat "C-c C-c steer  C-c C-f follow-up  C-c C-d context  C-c C-a abort  "
-          "C-c C-m compact  C-c C-o orient  C-c C-q quit  C-c C-h help")
+          "C-c RET compact  C-c C-o orient  C-c C-q quit  C-c C-h help")
   "The draft's controls, on one line: a header line shows ^J for a newline.
 The draft omits `C-c C-e', which only the transcript binds.")
 
@@ -160,7 +160,7 @@ The draft omits `C-c C-e', which only the transcript binds.")
     (define-key map (kbd "C-c C-f") #'malebolge-follow-up)
     (define-key map (kbd "C-c C-d") #'malebolge-set-context)
     (define-key map (kbd "C-c C-a") #'malebolge-abort)
-    (define-key map (kbd "C-c C-m") #'malebolge-compact)
+    (define-key map (kbd "C-c RET") #'malebolge-compact)
     (define-key map (kbd "C-c C-o") #'malebolge-orient)
     (define-key map (kbd "C-c C-q") #'malebolge-quit)
     (define-key map (kbd "C-c C-h") #'malebolge-help))
@@ -253,7 +253,7 @@ Keys, in the draft and here alike unless a line says otherwise:
   C-c C-f  submit that same draft as a follow-up instead
   C-c C-d  choose the host project directory; C-u C-c C-d clears it
   C-c C-a  abort the run in progress
-  C-c C-m  compact the transcript, asking for optional instructions
+  C-c RET  compact the transcript, asking for optional instructions
   C-c C-o  orient: re-send SATAN's fresh boot context as an input
   C-c C-q  quit, detaching this client; the daemon and draft stay
   C-c C-h  show the draft workflow and these keys in a help window
@@ -1679,7 +1679,7 @@ while it still holds exactly what was sent; a changed draft keeps every
 character and says the earlier snapshot was admitted.  `M-x
 malebolge-recover' restores a retained submission's text to the draft
 without sending it, and `M-x malebolge-queue' shows the attached
-conversation's queue.  C-c C-a aborts the current run, C-c C-m compacts
+conversation's queue.  C-c C-a aborts the current run, C-c RET compacts
 the transcript (prompting for optional instructions), C-c C-o re-sends
 SATAN's fresh boot context (percept, attention, motive) as an input, and
 C-c C-q quits, detaching this client.  None of them clear or alter the

@@ -94,12 +94,18 @@
         (combinators.unsafe-add-raw-args "--ro-bind \"$PWD\" \"/workspace/$(basename \"$PWD\")\"")
       ];
 
+      workspaceDeps = [
+        "/home/david/dev/satan-attrd/"
+        "/home/david/dev/satan/"
+      ];
+
       mkJail = maker: args:
         maker ({
             profile = "specDev";
             extraPkgs = shellPkgs pkgs;
             gateway = jailLib.gatewayClient "pi";
             extraOptions = doctrineOptions;
+            inherit workspaceDeps;
           }
           // args);
     in
@@ -107,6 +113,7 @@
         jailed-pi = mkJail jailLib.makeJailedPi {
           allowSelfAsSubagent = true;
           maxSubagentDepth = 2;
+          inherit workspaceDeps;
         };
         jailed-pi-bridge = mkJail jailLib.makeJailedPi {
           name = "pi-bridge";
@@ -116,16 +123,19 @@
           name = "pi-research";
           profile = "research";
           allowSelfAsSubagent = true;
+          inherit workspaceDeps;
         };
         jailed-claude = mkJail jailLib.makeJailedClaude {
           allowSelfAsSubagent = true;
           subagents = ["pi"];
           maxSubagentDepth = 2;
+          inherit workspaceDeps;
         };
         jailed-shell = mkJail jailLib.makeJailedAgent {
           name = "shell";
           agent = pkgs.zsh;
           subagents = ["pi" "claude"];
+          inherit workspaceDeps;
         };
       };
 

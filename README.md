@@ -108,7 +108,7 @@ type in the draft and only ever read the transcript.
 | `C-c C-f` | submit the same draft as a follow-up |
 | `C-c C-d` | choose the host project directory; `C-u C-c C-d` clears it |
 | `C-c C-a` | abort the run in progress |
-| `C-c C-m` | compact, optionally with instructions |
+| `C-c RET` | compact, optionally with instructions |
 | `C-c C-o` | orient: as `/orient` |
 | `C-c C-q` | quit: detach this client; the daemon keeps running |
 | `C-c C-e` | focus the draft (also `RET` in the transcript) |

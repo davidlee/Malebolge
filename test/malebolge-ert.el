@@ -19,7 +19,7 @@
 ;;   `text-mode').
 ;; - Draft bindings: C-c C-c `malebolge-submit' (a steer), C-c C-f
 ;;   `malebolge-follow-up', C-c C-d `malebolge-set-context' (a prefix argument
-;;   clears it), C-c C-a `malebolge-abort', C-c C-m `malebolge-compact'
+;;   clears it), C-c C-a `malebolge-abort', C-c RET `malebolge-compact'
 ;;   (optional instructions via `read-string'), C-c C-o `malebolge-orient',
 ;;   C-c C-q `malebolge-quit', C-c C-h `malebolge-help'.
 ;; - Transcript bindings: the same eight plus C-c C-e `malebolge-draft'
@@ -398,7 +398,7 @@ transcript's alone."
                     'malebolge-set-context))
         (should (eq (lookup-key (current-local-map) (kbd "C-c C-a"))
                     'malebolge-abort))
-        (should (eq (lookup-key (current-local-map) (kbd "C-c C-m"))
+        (should (eq (lookup-key (current-local-map) (kbd "C-c RET"))
                     'malebolge-compact))
         (should (eq (lookup-key (current-local-map) (kbd "C-c C-o"))
                     'malebolge-orient))
@@ -419,11 +419,10 @@ transcript's alone."
 
 ;;; EX-4: cues, help, draft lifetime
 
-;; Keys, not spellings: the summary's C-c C-m is the key C-c RET.
 (defun malebolge-test--named-keys (text)
-  "The key sequences TEXT names as \"C-c C-<letter>\"."
+  "The key sequences TEXT names as \"C-c C-<letter>\" or \"C-c RET\"."
   (let (keys (start 0))
-    (while (string-match "C-c C-[a-z]" text start)
+    (while (string-match "C-c \\(?:C-[a-z]\\|RET\\)" text start)
       (push (vconcat (kbd (match-string 0 text))) keys)
       (setq start (match-end 0)))
     keys))
@@ -517,8 +516,13 @@ It also says C-c C-e is the transcript's way back to the draft."
 PREFIX is the sequence that reaches MAP, empty at the top.  An entry
 bound to a keymap is a prefix key and is walked; `remap' is skipped,
 because it rebinds one of comint's own keys to a refusal rather than
-offering the operator a control of its own."
-  (let (keys)
+offering the operator a control of its own.  MAP's parent is cut off:
+comint's own keys and menus are not this mode's controls, and the parent
+is only linked once a test has activated the mode."
+  (let ((map (let ((own (copy-keymap map)))
+               (set-keymap-parent own nil)
+               own))
+        keys)
     (map-keymap
      (lambda (event definition)
        (let ((sequence (vconcat prefix (vector event))))
