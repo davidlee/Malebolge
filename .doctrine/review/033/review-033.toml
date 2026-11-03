@@ -1,0 +1,1149 @@
+id    = 33
+slug  = "sl-013-reconciliation-audit-emacs-room-workflow-and-attach-cli-help-conformance"
+title = "SL-013 reconciliation audit: Emacs room workflow and attach CLI help (conformance)"
+# no status — a review's status is DERIVED from its findings, so
+# it is never stored (the storage rule forbids derived data in authored files).
+
+[review]
+facet     = "reconciliation"     # scope|design|plan|phase-plan|implementation|code-review|reconciliation
+raiser    = "raiser"
+responder = "responder"
+rounds_base = 0
+contests_base = 0
+concluded = true
+
+[[review.turn]]
+act = "conclude"
+role = "raiser"
+note = """
+Audited SL-013's seven completed phases against its locked design (revision 112,
+sections all review=current), its plan criteria (EN/EX/VT/VA/VH, ids cited never
+changed) and the code those criteria name, in the primary checkout at 447188c.
+
+Evidence gathered: `doctrine slice conformance 13` with every undeclared and
+undelivered path attributed to its last commit; `doctrine slice verify-vt 13`
+(PASS for every phase); the project gate run by hand as `just check` because
+`doctrine check gate` refuses in this repository (fmt-check, eslint, tsc, vitest
+4716/4708 with the 8 documented jail-only failures); the SL013/1 digest vectors
+recomputed independently from the TypeScript encoding in Node and matched against
+the ERT literals; README, HELP and both Emacs mode docstrings read for isolation
+claims; the daemon's operator path (verifiedInput → contextInput →
+submitReported → admission/settlement) and the queue projection read against
+design sec-input-context, sec-queue-view and sec-compatibility; and commit dates
+for design.md and .doctrine/review/032/ to settle the handover's design-drift
+question.
+
+Fourteen findings raised, thirteen terminal: 4 major (F-1, F-3, F-4 and the
+selectors' duplicate), 9 minor; dispositions 3 fix-now, 3 design-wrong, 3
+follow-up, 3 tolerated, 2 aligned, 1 withdrawn. No blocker, so the audit→reconcile
+crossing is open. One finding (F-11) confirms the handover's caveat about a test
+enshrining a defect and confirms it is fixed; the rest are footprint, evidence and
+hygiene. F-2 was raised twice by a lock race and withdrawn as a duplicate of F-3;
+F-14 restates the finding it displaced.
+
+Not examined: SATAN's own decision records (unreachable — `~/dev/satan` is an
+empty mount in this jail), the room's q source, and any live Emacs-to-daemon
+workflow (no emacs, no nix, no daemon here). Each of those is a finding or a
+tolerated limit rather than a silence.
+"""
+
+[target]                   # the outbound `reviews` edge: RV-NNN ──reviews──▶ <ref>
+ref   = "SL-013"
+
+[[finding]]
+id = "F-1"
+status = "verified"
+severity = "major"
+title = "PHASE-01's SATAN half of the cwd reconciliation is claimed in notes prose only"
+detail = """
+Expected: EX-1 and VA-1 require the applied governing records to be inspected "in
+both repositories", and design sec-room-cwd makes that reconciliation a
+precondition to implementation: "Before implementation or declaring governance
+coherent, revise or supersede the affected accepted records through their
+respective repositories' governance process... Until that reconciliation is
+complete, the design is a proposed change, not a claim that current governing
+records agree."
+
+Observed: the Malebolge half is real and inspectable — `doctrine show DEC-022`
+carries the room-only amendment (updated 2026-11-01, decided_by "user (accepted
+2026-10-24; room-only amendment confirmed in SL-013 design, 2026-10-31)") and
+DEC-118 records the operator direction. The SATAN half is not evidenced anywhere
+in this tree: no artefact names which SATAN records were amended, at what
+revision/oil, by whom, or when, and no line records CON-005's preservation.
+notes.md § PHASE-01 asserts all of it as done (tier 5). The records cannot be
+re-read from here: `~/dev/satan` is an empty mount in this jail, its `.doctrine`
+store does not exist, and `doctrine search` reaches only this corpus.
+research/research.md line 121 recorded the same reconciliation as outstanding
+before implementation.
+
+So the audit can confirm that the design's room-only rule is implemented and
+that the Malebolge decision agrees with it, and cannot confirm that the peer
+repository's accepted records agree. Recorded as a finding rather than a
+blocker: the operator confirmed the direction (DEC-118) and the gap is
+evidentiary, not a known contradiction.
+"""
+disposition = "fix-now"
+response = """
+Real gap, and cheap to close on a surface reconcile already owns. The act was
+taken (operator direction in DEC-118; notes.md § PHASE-01) but the trail that
+would let a reader check it is thin: no SATAN record id, revision, actor or date
+is written anywhere in this tree.
+
+Action for reconcile: append to notes.md, as the slice's durable record, the
+SATAN DEC-104 and DEC-107 amendment trail (record ids, the revision or oil each
+now stands at, the date and the actor) and the line that SATAN CON-005 was left
+unchanged; if that detail cannot be recovered from this tree, say so explicitly
+and name who holds it, so the gap is a pointer rather than a silence. This does
+not touch design.md and needs no REV: the Malebolge side of the reconciliation
+(DEC-022) is already amended and inspectable.
+
+Not a blocker: nothing in the implementation contradicts a record we can read,
+and the design's own instruction was that the reconciliation happen before
+implementation — which notes.md records it doing, in the other repository, where
+this jail cannot look.
+"""
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = """
+Real gap, and cheap to close on a surface reconcile already owns. The act was
+taken (operator direction in DEC-118; notes.md § PHASE-01) but the trail that
+would let a reader check it is thin: no SATAN record id, revision, actor or date
+is written anywhere in this tree.
+
+Action for reconcile: append to notes.md, as the slice's durable record, the
+SATAN DEC-104 and DEC-107 amendment trail (record ids, the revision or oil each
+now stands at, the date and the actor) and the line that SATAN CON-005 was left
+unchanged; if that detail cannot be recovered from this tree, say so explicitly
+and name who holds it, so the gap is a pointer rather than a silence. This does
+not touch design.md and needs no REV: the Malebolge side of the reconciliation
+(DEC-022) is already amended and inspectable.
+
+Not a blocker: nothing in the implementation contradicts a record we can read,
+and the design's own instruction was that the reconciliation happen before
+implementation — which notes.md records it doing, in the other repository, where
+this jail cannot look.
+"""
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+
+[[finding]]
+id = "F-2"
+status = "withdrawn"
+severity = "major"
+title = "Four design-target selectors name paths the slice never touched, so the design over-declares its footprint"
+detail = """
+Expected: a `design-target` selector names a path the design expects the slice to
+edit, so `doctrine slice conformance` reads clean against the design.
+
+Observed: conformance reports these four undelivered:
+  src/conversations.ts
+  test/conversation-context.test.ts
+  test/conversations.test.ts
+  test/daemon-start.test.ts
+
+All four exist and none was touched by SL-013 (`git log -1`: src/conversations.ts
+last at 913a409/SL-012, the three tests at d8cc727/SL-011 and earlier), and the
+audit agrees no change was needed:
+
+- design sec-code-impact says of src/conversations.ts only that it "continues to
+  retain stored cwd for inspection and topic selection" — a no-change statement
+  registered as a target;
+- src/conversation-context.ts's change was additive host-note code plus a
+  re-export of HOST_CONTEXT_KIND (d339773), leaving `conversationVars`, the
+  subject of test/conversation-context.test.ts, alone;
+- test/daemon-start.test.ts drives startDaemon end to end; the registry
+  signature daemon-start.ts gained (`daemonRegistry(config, cwd, …)`, a fixedCwd
+  for the room) is internal and its behaviour is covered by the conformant
+  test/daemon-sections.test.ts.
+
+This is an over-declaration, not dropped work. Because the selectors are what
+`slice conformance` reads, the fix is the registry, not the prose.
+"""
+disposition = "tolerated"
+response = "Withdrawn as a duplicate of F-3: F-3 carries this title and detail with the design-wrong disposition it deserves, and F-14 carries the finding this record's response was written for."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "tolerated"
+response = """
+Consciously accepted as an unverified downstream effect, for three reasons.
+
+First, the design anticipated it: sec-room-cwd says to check "the consumers of
+SATAN_CWD, including q attribution", and the slice checked the ones it could
+reach, recording that the room's `~/db/q` source is not available on the host.
+Second, the change is a value change, not a shape change — SATAN_CWD still names
+the effective tool directory, and DEC-022's amendment says a different directory
+is now the effective one; nothing about the variable's meaning or format moved.
+Third, the alternative is worse: inventing a q code change from an operator
+report (that cwd participates in the origin key) would be a governance claim this
+slice cannot test.
+
+The risk it leaves standing is real and stays on the audit's synthesis: a room
+conversation that stored one cwd now runs its tools in another, so a q consumer
+keying on cwd may attribute future work differently from its history. The
+finding's own text says where that lands if nothing picks it up (a new SATAN
+origin fragmenting retrieval is unverified, not safe).
+"""
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+
+[[finding.turn]]
+act = "reopen"
+role = "raiser"
+note = "Raised in error: two raises raced on the ledger lock, and this record kept the selector finding's title and detail while the q-attribution response was written against it. F-3 is the selector finding, correctly dispositioned design-wrong; F-14 is the q-attribution finding, correctly dispositioned tolerated. Withdrawing this duplicate."
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "tolerated"
+response = "Withdrawn as a duplicate of F-3: F-3 carries this title and detail with the design-wrong disposition it deserves, and F-14 carries the finding this record's response was written for."
+
+[[finding.turn]]
+act = "withdraw"
+role = "raiser"
+note = "Duplicate of F-3, created by a lock race between two concurrent raises; its response belongs to F-14."
+
+[[finding]]
+id = "F-3"
+status = "verified"
+severity = "major"
+title = "Four design-target selectors name paths the slice never touched, so the design over-declares its footprint"
+detail = """
+Expected: a `design-target` selector names a path the design expects the slice to
+edit, so `doctrine slice conformance` reads clean against the design.
+
+Observed: conformance reports these four undelivered:
+  src/conversations.ts
+  test/conversation-context.test.ts
+  test/conversations.test.ts
+  test/daemon-start.test.ts
+
+All four exist and none was touched by SL-013 (`git log -1`: src/conversations.ts
+last at 913a409/SL-012, the tests at d8cc727/SL-011 and earlier), and the audit
+agrees no change was needed:
+
+- design sec-code-impact says of src/conversations.ts only that it "continues to
+  retain stored cwd for inspection and topic selection" — a no-change statement
+  registered as a target;
+- src/conversation-context.ts's change was additive host-note code plus a
+  re-export of HOST_CONTEXT_KIND (d339773), leaving `conversationVars`, the
+  subject of test/conversation-context.test.ts, alone;
+- test/daemon-start.test.ts drives startDaemon end to end; the registry
+  signature daemon-start.ts gained (`daemonRegistry(config, cwd, …)`, a fixedCwd
+  for the room) is internal, and its behaviour is covered by the conformant
+  test/daemon-sections.test.ts.
+
+This is an over-declaration, not dropped work. Because the selectors are what
+`slice conformance` reads, the fix is the registry, not the prose.
+"""
+disposition = "design-wrong"
+response = """
+The selectors, not the code, are wrong: all four files exist, none needed a
+change, and the design's own sentence about src/conversations.ts says it retains
+stored cwd — a no-change statement registered as a target.
+
+Reconciliation (registry is load-bearing, prose is the mirror):
+  doctrine slice selector rm 13 src/conversations.ts test/conversation-context.test.ts
+    test/conversations.test.ts test/daemon-start.test.ts
+  then mirror it in design.md sec-code-impact, whose bullet listing those tests
+  ("cover the corresponding changed contracts") should keep only the files the
+  slice did change, with a short sentence saying the stored-cwd retention needed
+  no edit in src/conversations.ts.
+After the rm, `doctrine slice conformance 13` should report zero undelivered.
+"""
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "design-wrong"
+response = """
+The selectors, not the code, are wrong: all four files exist, none needed a
+change, and the design's own sentence about src/conversations.ts says it retains
+stored cwd — a no-change statement registered as a target.
+
+Reconciliation (registry is load-bearing, prose is the mirror):
+  doctrine slice selector rm 13 src/conversations.ts test/conversation-context.test.ts
+    test/conversations.test.ts test/daemon-start.test.ts
+  then mirror it in design.md sec-code-impact, whose bullet listing those tests
+  ("cover the corresponding changed contracts") should keep only the files the
+  slice did change, with a short sentence saying the stored-cwd retention needed
+  no edit in src/conversations.ts.
+After the rm, `doctrine slice conformance 13` should report zero undelivered.
+"""
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+
+[[finding]]
+id = "F-4"
+status = "verified"
+severity = "major"
+title = "The slice's own footprint is undeclared: a new root module, two peer-tier re-exports and a decision amendment"
+detail = """
+Expected: the design's code-impact section and the selector registry name every
+path the slice edits, so conformance's undeclared cell stays empty for the
+slice's own work.
+
+Observed: conformance's undeclared cell contains work that is unambiguously
+SL-013's and that design sec-code-impact never names:
+
+- `src/entry-kinds.ts` — a new root module created by this slice at d339773 to
+  hold POST_KIND, WAKE_KIND and HOST_CONTEXT_KIND, because daemon.ts read
+  POST_KIND and crossed SL-027's threads seam. The fix is sound (test/structure.ts
+  admits a root module by tier: `root: (target, file) => tierOf(target) !==
+  "runner" || file === RUNNER_ENTRY`), and the suite is green, but the design
+  neither planned the module nor names it.
+- `src/threads/task.ts` and `src/wake/task.ts` — edited in the same commit to
+  re-export the spellings they own. slice-013.md's affected surfaces do not
+  include either tier.
+- `.doctrine/knowledge/decision/022` — PHASE-01's own governance amendment
+  (6f561af), undeclared because no selector covers knowledge records.
+
+The audit does not dispute any of these edits; the design is the artefact that
+tells the truth late. A reader of design sec-code-impact would conclude this
+slice touched neither the entry-kind vocabulary nor the threads/wake tiers.
+"""
+disposition = "design-wrong"
+response = """
+None of the three edits is disputed — the entry-kind extraction is the right fix
+for SL-027's seam (a root module is admitted by tier, and test/structure.ts is
+green), and DEC-022's amendment is PHASE-01's chartered work. The defect is that
+design sec-code-impact, which is the slice's statement of what it touches, does
+not mention any of them.
+
+Reconciliation:
+  - design.md sec-code-impact: add to the boundaries list that the slice
+    centralises the durable entry-kind spellings in a new root module
+    `src/entry-kinds.ts` (POST_KIND, WAKE_KIND, HOST_CONTEXT_KIND), with
+    `src/threads/task.ts` and `src/wake/task.ts` re-exporting the ones they own,
+    and why (daemon.ts reading POST_KIND crossed SL-027's threads allowlist).
+  - registry: `doctrine slice selector add 13 src/entry-kinds.ts --intent
+    design-target` (and, if the re-export edits are to be tracked as intentional,
+    src/threads/task.ts and src/wake/task.ts too).
+  - the knowledge-record amendment needs no selector — no selector kind covers
+    .doctrine/knowledge/**, and adding one would make every future slice's
+    governance work a scope question. Say that in the same design sentence so
+    the conformance view's remaining undeclared rows are explained where a reader
+    meets them.
+"""
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "design-wrong"
+response = """
+None of the three edits is disputed — the entry-kind extraction is the right fix
+for SL-027's seam (a root module is admitted by tier, and test/structure.ts is
+green), and DEC-022's amendment is PHASE-01's chartered work. The defect is that
+design sec-code-impact, which is the slice's statement of what it touches, does
+not mention any of them.
+
+Reconciliation:
+  - design.md sec-code-impact: add to the boundaries list that the slice
+    centralises the durable entry-kind spellings in a new root module
+    `src/entry-kinds.ts` (POST_KIND, WAKE_KIND, HOST_CONTEXT_KIND), with
+    `src/threads/task.ts` and `src/wake/task.ts` re-exporting the ones they own,
+    and why (daemon.ts reading POST_KIND crossed SL-027's threads allowlist).
+  - registry: `doctrine slice selector add 13 src/entry-kinds.ts --intent
+    design-target` (and, if the re-export edits are to be tracked as intentional,
+    src/threads/task.ts and src/wake/task.ts too).
+  - the knowledge-record amendment needs no selector — no selector kind covers
+    .doctrine/knowledge/**, and adding one would make every future slice's
+    governance work a scope question. Say that in the same design sentence so
+    the conformance view's remaining undeclared rows are explained where a reader
+    meets them.
+"""
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+
+[[finding]]
+id = "F-5"
+status = "verified"
+severity = "minor"
+title = "The conformance undeclared cell is mostly this slice's own stray stage, not other slices riding earlier spans"
+detail = """
+Expected: notes.md § PHASE-06 explains the 26 undeclared paths as "other slices'
+artefacts riding inside earlier phase spans plus this slice's own research/ and
+notes.md, which are deliberately not selectors".
+
+Observed: attributing each path to its last commit does not support that. The 26
+break down as:
+
+- SL-013 work the design never declared (F-4): src/entry-kinds.ts,
+  src/threads/task.ts, src/wake/task.ts (d339773); .doctrine/knowledge/decision/022
+  (6f561af).
+- The stray stage at 9518f0a ("drop the require for a mode simple.el preloads",
+  which was meant to carry one Lisp file): .codex/config.toml,
+  test/malebolge-mail-ert.el's committed state, .vitest/json/output.json,
+  .doctrine/backlog/{idea/011,idea/012,issue/009}, .doctrine/memory/items/
+  mem_01a1917e…, .doctrine/slice/013/research/**.
+- A peer slice: test/malebolge-mail-ert.el's *latest* change is cdd05a2 (SL-012
+  PHASE-09), which is why the mail ERT baseline moved.
+- Deliberately outside the selector algebra: .doctrine/slice/013/notes.md and
+  research/**, which the slice chose not to register.
+
+So "other slices' artefacts" accounts for one path, and the slice's own
+accidents account for the rest. The disclosure in notes.md § Disclosed is
+accurate; the summary in § PHASE-06 is not, and it is the sentence a future
+reader meets first.
+"""
+disposition = "fix-now"
+response = """
+The paragraph is accurate about what happened and wrong about who did it, and
+notes.md is the slice's durable record, so it gets corrected rather than
+tolerated.
+
+Reconciliation: rewrite the sentence in notes.md § PHASE-06 closed (the
+"its 26 undeclared paths are other slices' artefacts riding inside earlier phase
+spans plus this slice's own research/ and notes.md" line) to say what the commit
+attribution shows — the slice's own undeclared edits (entry-kinds.ts and the two
+re-exports at d339773; DEC-022 at 6f561af), the stray stage at 9518f0a and the
+paths it swept in, one peer slice's change to test/malebolge-mail-ert.el
+(cdd05a2, SL-012), and notes.md plus research/** which are deliberately not
+selectors. § Disclosed needs no change; it is right.
+
+That correction is also what lets reconcile answer F-3 and F-4's registry work
+honestly: after the rm and the add, the undeclared cell should hold only the
+stray-stage paths, the peer path and the deliberately-unselected artefacts.
+"""
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = """
+The paragraph is accurate about what happened and wrong about who did it, and
+notes.md is the slice's durable record, so it gets corrected rather than
+tolerated.
+
+Reconciliation: rewrite the sentence in notes.md § PHASE-06 closed (the
+"its 26 undeclared paths are other slices' artefacts riding inside earlier phase
+spans plus this slice's own research/ and notes.md" line) to say what the commit
+attribution shows — the slice's own undeclared edits (entry-kinds.ts and the two
+re-exports at d339773; DEC-022 at 6f561af), the stray stage at 9518f0a and the
+paths it swept in, one peer slice's change to test/malebolge-mail-ert.el
+(cdd05a2, SL-012), and notes.md plus research/** which are deliberately not
+selectors. § Disclosed needs no change; it is right.
+
+That correction is also what lets reconcile answer F-3 and F-4's registry work
+honestly: after the rm and the add, the undeclared cell should hold only the
+stray-stage paths, the peer path and the deliberately-unselected artefacts.
+"""
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+
+[[finding]]
+id = "F-6"
+status = "verified"
+severity = "minor"
+title = "A 28 KB vitest JSON artefact is tracked in the repository with no ignore rule"
+detail = """
+Expected: test-run output is not repository content.
+
+Observed: `.vitest/json/output.json` is tracked (28,297 bytes, a
+`{"numTotalTestSuites":…}` vitest reporter blob), added by the stray stage at
+9518f0a, and `.gitignore` has no rule for `.vitest/` (it covers
+`.doctrine/state/` only). `git check-ignore` exits 1 on the path.
+
+It is not another writer's work — it is nobody's content — so untracking it
+(`git rm --cached` plus an ignore line) loses nothing and touches no one. The
+other paths the stray stage swept in are a different matter: `.codex/config.toml`
+and `test/malebolge-mail-ert.el` carry newer content than their previous
+committed state, and reverting them would discard work.
+"""
+disposition = "fix-now"
+response = """
+Agreed as fix-now, and narrower than the stray stage it came from: untracking
+this path loses no content and touches no other writer.
+
+Reconciliation:
+  git rm --cached .vitest/json/output.json
+  .gitignore += ".vitest/"
+Leave .codex/config.toml and test/malebolge-mail-ert.el tracked. Their committed
+state differs from the working tree because another writer's newer content is in
+the tree, so reverting them would discard work; that recovery question was
+escalated to the operator in notes.md § Disclosed and stays theirs.
+"""
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = """
+Agreed as fix-now, and narrower than the stray stage it came from: untracking
+this path loses no content and touches no other writer.
+
+Reconciliation:
+  git rm --cached .vitest/json/output.json
+  .gitignore += ".vitest/"
+Leave .codex/config.toml and test/malebolge-mail-ert.el tracked. Their committed
+state differs from the working tree because another writer's newer content is in
+the tree, so reverting them would discard work; that recovery question was
+escalated to the operator in notes.md § Disclosed and stays theirs.
+"""
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+
+[[finding]]
+id = "F-7"
+status = "verified"
+severity = "minor"
+title = "doctrine check gate cannot run: the justfile has no gate recipe"
+detail = """
+Expected: the audit's mandated gate step is `doctrine check gate`.
+
+Observed: `doctrine check gate` fails with "error: justfile does not contain
+recipe `gate`" before running anything; the justfile's recipe is `check` (format
+check, lint, typecheck, test with coverage). The gate was therefore run by hand
+at 447188c with the three uncommitted edits from another session in the tree:
+
+  just fmt-check  → exit 0; 301 files checked, 6 warnings, all the pre-existing
+                    broken-symlink `internalError/fs` entries under .quotient/
+                    and .doctrine/state/ that the slice records.
+  just lint       → npx eslint . --max-warnings 0, clean.
+  just typecheck  → npx tsc --noEmit, clean.
+  just check      → 4716 tests, 4708 passed, 8 failed: 7 in
+                    test/runner/project-context-probe.test.ts and 1 in
+                    test/room-behind.test.ts, exactly the jail-only baseline the
+                    slice documents. No test in this slice's own files failed.
+
+CHR-001 in the backlog already owns adding the recipe, so this is a captured
+gap rather than a new one — but an audit cannot silently substitute a different
+command for its own gate, so it is recorded.
+"""
+disposition = "follow-up"
+response = """
+Follow-up, because the item already exists and this slice did not cause it:
+CHR-001 "Add a just gate recipe so doctrine check gate runs the project gate".
+Nothing here should change the slice's outcome — the gate was run by hand with
+the same recipes the recipe would call, and every result is recorded in the
+finding's detail and in notes.md § PHASE-07.
+
+Worth passing to CHR-001 when it is picked up: `doctrine check gate` shelling out
+to `just gate` is the only shape that satisfies the skill's gate step, and the
+recipe should run the same four recipes in the same order (fmt-check, lint,
+typecheck, test) so a hand run and a gate run cannot diverge.
+"""
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "follow-up"
+response = """
+Follow-up, because the item already exists and this slice did not cause it:
+CHR-001 "Add a just gate recipe so doctrine check gate runs the project gate".
+Nothing here should change the slice's outcome — the gate was run by hand with
+the same recipes the recipe would call, and every result is recorded in the
+finding's detail and in notes.md § PHASE-07.
+
+Worth passing to CHR-001 when it is picked up: `doctrine check gate` shelling out
+to `just gate` is the only shape that satisfies the skill's gate step, and the
+recipe should run the same four recipes in the same order (fmt-check, lint,
+typecheck, test) so a hand run and a gate run cannot diverge.
+"""
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+
+[[finding]]
+id = "F-8"
+status = "verified"
+severity = "minor"
+title = "VH-1 was never run and no live-daemon evidence exists, so PHASE-07 rests on a host ERT and smoke run alone"
+detail = """
+Expected: PHASE-07 EX-3 requires "Run the project gate and a running-daemon Emacs
+workflow, or record the precise unavailable integration evidence and remaining
+follow-up; no runtime claim rests only on mocks", and EX-4 requires the build in
+play to be identified before claiming a live workflow passed.
+
+Observed: this jail has no `emacs` (`command -v emacs` fails) and no `nix`, so
+`just ert` and `just smoke` cannot run here at all, and every daemon in the smoke
+path is a fake. The phase records exactly that, and its sheet carries a runnable
+host procedure (identify the binaries, `just daemon`, `just attach`, then the
+chooser, `C-c C-c`, `C-c C-f`, `C-u C-c C-d`, a queue withdrawal). notes.md
+§ PHASE-07 records a host run at e55ee6c — `just ert` 208/208 and `just smoke`
+pass — with `VH-1` marked "not run, and not claimed". EX-4 has no subject
+because no live claim was made.
+
+What the audit can add: the 208/208 is not this slice's number. The suite is
+three tests larger than PHASE-06's 205 because test/malebolge-mail-ert.el changed
+under the slice (cdd05a2, SL-012), and the 34 `(mail)` failures that were the
+baseline through PHASE-06 are gone for the same reason. The slice does not claim
+that figure, and neither does this audit.
+
+The standing risk is therefore precisely: every Emacs-side claim in
+emu/malebolge.el is proven by ERT and by a fake-daemon smoke, never by a real
+Emacs talking to a real daemon.
+"""
+disposition = "tolerated"
+response = """
+Accepted as the slice's declared evidentiary limit, exactly as EX-3 permits, with
+one correction to the finding: the Emacs file is `emacs/malebolge.el` (the detail
+above wrote "emu/"; there is no such path).
+
+Why tolerated rather than fix-now: the missing evidence cannot be manufactured in
+this environment, and manufacturing a claim would be worse than the gap. Both
+halves of the slice's Emacs story were run where they can run — 208/208 ERT and a
+green smoke on the host at e55ee6c, with the procedure to repeat it written as
+commands in phase-07.md. What remains unproven is the live pairing of a real
+Emacs against a real room daemon.
+
+It stays on the synthesis as the audit's largest single standing risk: if a defect
+survives into the live workflow, ERT and a fake daemon are the two instruments
+that would both have missed it, which is exactly what happened three times in
+PHASE-06 (the prompt-answers stub capture, the non-local directory stub and the
+smoke's redisplay).
+"""
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "tolerated"
+response = """
+Accepted as the slice's declared evidentiary limit, exactly as EX-3 permits, with
+one correction to the finding: the Emacs file is `emacs/malebolge.el` (the detail
+above wrote "emu/"; there is no such path).
+
+Why tolerated rather than fix-now: the missing evidence cannot be manufactured in
+this environment, and manufacturing a claim would be worse than the gap. Both
+halves of the slice's Emacs story were run where they can run — 208/208 ERT and a
+green smoke on the host at e55ee6c, with the procedure to repeat it written as
+commands in phase-07.md. What remains unproven is the live pairing of a real
+Emacs against a real room daemon.
+
+It stays on the synthesis as the audit's largest single standing risk: if a defect
+survives into the live workflow, ERT and a fake daemon are the two instruments
+that would both have missed it, which is exactly what happened three times in
+PHASE-06 (the prompt-answers stub capture, the non-local directory stub and the
+smoke's redisplay).
+"""
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+
+[[finding]]
+id = "F-9"
+status = "verified"
+severity = "minor"
+title = "Wake and bridge turns are not exercised by the room-cwd tests, though design sec-room-cwd asks for them"
+detail = """
+Expected: design sec-room-cwd, "Test fresh and existing room conversations and
+wake, thread and bridge tool execution with a different stored cwd"; PHASE-03
+VT-1 passes on that basis.
+
+Observed: test/daemon-env.test.ts does exercise fresh, stored-cwd, topic-inherited
+and thread-child conversations against the real env hook, with real execs
+(`pwd; printenv SATAN_CWD`) and with the stored value asserted back on the record
+and the index. Wake and bridge turns are not driven, and the test says so in
+place: "Bridge and wake turns are not driven here: both reach this same
+SessionOptions["env"] hook, whose behaviour is therefore what they get."
+
+The audit judges the argument sound rather than the test wanting: the seam is
+singular (src/daemon-start.ts passes one `daemonEnv(...).env` into
+ServeOptions), and the thread case proves that seam is the one turns actually
+use. What is unresolved is the literal distance between the design's sentence
+and the evidence.
+"""
+disposition = "tolerated"
+response = """
+Tolerated: the behaviour is right and the seam is singular, so the design's
+sentence is met in substance even though its list of turn kinds is not met
+literally.
+
+The argument that settles it is structural rather than rhetorical:
+src/daemon-start.ts constructs one `daemonEnv(config.execution, log)` and passes
+its `env` into ServeOptions, so every turn kind — interactive, wake, thread,
+bridge — reaches the same function with the same `profile` and the same room
+`home`. test/daemon-env.test.ts proves that this is the function turns actually
+use by driving a real thread child through it with real execs, and proves the
+stored cwd is neither read nor rewritten. Driving a wake or a bridge turn would
+exercise scheduling, not the cwd decision.
+
+Recorded as drift between the design's test list and the evidence rather than
+fixed, because adding two slow harness turns would buy no new proof.
+"""
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "tolerated"
+response = """
+Tolerated: the behaviour is right and the seam is singular, so the design's
+sentence is met in substance even though its list of turn kinds is not met
+literally.
+
+The argument that settles it is structural rather than rhetorical:
+src/daemon-start.ts constructs one `daemonEnv(config.execution, log)` and passes
+its `env` into ServeOptions, so every turn kind — interactive, wake, thread,
+bridge — reaches the same function with the same `profile` and the same room
+`home`. test/daemon-env.test.ts proves that this is the function turns actually
+use by driving a real thread child through it with real execs, and proves the
+stored cwd is neither read nor rewritten. Driving a wake or a bridge turn would
+exercise scheduling, not the cwd decision.
+
+Recorded as drift between the design's test list and the evidence rather than
+fixed, because adding two slow harness turns would buy no new proof.
+"""
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+
+[[finding]]
+id = "F-10"
+status = "verified"
+severity = "minor"
+title = "HELP's numeric limits are literals duplicated from the constants they describe"
+detail = """
+Expected: design sec-cli-help requires the guide to "connect truncation text to
+the actual list limit and truncation signal", and PHASE-07 D2/T3 wants the text
+to explain the command rather than to own facts the code owns.
+
+Observed: src/attach-invocation.ts's HELP states, as literals:
+  "A conversation listing stops at 50 conversations"
+  "the listing was truncated: older conversations are not shown"
+  "hello, admission and settlement records are at most 8192 bytes each, a
+   settlement's reason at most 1024 bytes, and a queue frame at most 131072
+   bytes carrying at most 50 rows of at most 1024 characters"
+while those values live elsewhere: src/conversations.ts:97 LIST_PAGE,
+src/request.ts:165 TRUNCATED_HINT, src/protocol.ts SETTLEMENT_FRAME_BYTES,
+SETTLEMENT_REASON_BYTES, QUEUE_FRAME_BYTES, QUEUE_ROWS, QUEUE_PREVIEW_CHARS.
+
+The values agree today, and the PHASE-07 drift guard is real and effective —
+every example line must parse, every option the parser reads must be
+demonstrated, every refusal class must be named in the guide — but it pins
+vocabulary, not numbers, so raising LIST_PAGE to 100 would leave HELP silently
+wrong. IMP-008 in the backlog owns exactly this ("Tie the documented page limit,
+waits and truncation text to the constants they describe").
+"""
+disposition = "follow-up"
+response = """
+Follow-up, with the owned item named: IMP-008 "Tie the documented page limit,
+waits and truncation text to the constants they describe". The finding is that
+item's evidence, so nothing new needs filing; it needs the slice's specifics
+beside it.
+
+Specifically, four things in src/attach-invocation.ts's HELP want a source:
+  "stops at 50 conversations"            ← conversations.ts LIST_PAGE
+  the truncation sentence verbatim       ← request.ts TRUNCATED_HINT
+  "8192 bytes each … 1024 bytes …        ← protocol.ts SETTLEMENT_FRAME_BYTES,
+   131072 bytes … 50 rows of 1024"         SETTLEMENT_REASON_BYTES,
+                                           QUEUE_FRAME_BYTES, QUEUE_ROWS,
+                                           QUEUE_PREVIEW_CHARS
+HELP is a template literal, so the natural fix is interpolation from a handful of
+imported constants plus a drift-guard assertion in
+test/attach-invocation.test.ts that the interpolated numbers come from those
+constants — the same shape as the existing guard that pins the guide's examples
+and refusal classes against the parser.
+
+Not fix-now: the values agree today and the guide's job is explanation, so this
+is drift prevention, not a defect a reader can observe.
+"""
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "follow-up"
+response = """
+Follow-up, with the owned item named: IMP-008 "Tie the documented page limit,
+waits and truncation text to the constants they describe". The finding is that
+item's evidence, so nothing new needs filing; it needs the slice's specifics
+beside it.
+
+Specifically, four things in src/attach-invocation.ts's HELP want a source:
+  "stops at 50 conversations"            ← conversations.ts LIST_PAGE
+  the truncation sentence verbatim       ← request.ts TRUNCATED_HINT
+  "8192 bytes each … 1024 bytes …        ← protocol.ts SETTLEMENT_FRAME_BYTES,
+   131072 bytes … 50 rows of 1024"         SETTLEMENT_REASON_BYTES,
+                                           QUEUE_FRAME_BYTES, QUEUE_ROWS,
+                                           QUEUE_PREVIEW_CHARS
+HELP is a template literal, so the natural fix is interpolation from a handful of
+imported constants plus a drift-guard assertion in
+test/attach-invocation.test.ts that the interpolated numbers come from those
+constants — the same shape as the existing guard that pins the guide's examples
+and refusal classes against the parser.
+
+Not fix-now: the values agree today and the guide's job is explanation, so this
+is drift prevention, not a defect a reader can observe.
+"""
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+
+[[finding]]
+id = "F-11"
+status = "verified"
+severity = "minor"
+title = """PHASE-06's "C-c C-c steers" was untrue at its own tip, and the fix rode PHASE-07's span on operator direction"""
+detail = """
+Expected: PHASE-06 EX-2, "C-c C-c steers", end to end — the operator's mode
+reaching the durable submission, not only the wire.
+
+Observed: until 4a74109 the daemon's `submitInput` built the submission from
+content and requestId alone and never carried `message.mode` into the
+submission's `whenBusy`, so pi-durable recorded every operator input as a
+follow-up whatever the client sent. test/daemon.test.ts's queue-projection row
+asserted exactly that, with a comment explaining that "the daemon's own
+submission carries no queue mode" — a completed phase's suite pinning its own
+defect, which is why neither PHASE-06 nor PHASE-07 found it.
+
+4a74109 fixed it (mode → whenBusy, which `src/runner/warning.ts` already sent),
+added three daemon tests and flipped the projection expectation deliberately. It
+sits inside PHASE-07's recorded span (d2a6cf5..e55ee6c) although PHASE-07 was
+chartered for help and evidence; notes.md records that it waited on operator
+direction rather than riding the phase's own commit. Current code satisfies
+design sec-input-context: an input naming no mode is passed through untouched, so
+the unnegotiated path and the store's own follow-up default are as they were.
+
+Re-examination for the same class of defect, as the handover asked: the
+admission-status derivation (`statusOf` over the real record rather than the
+handle), the queue projection's `mode`/actor/preview rules, the human-origin
+tests (first-and-only input, older origin, human steer), and the settlement
+races were all read as claims and all hold. This is the one place where a test
+enshrined behaviour the design forbids.
+"""
+disposition = "aligned"
+response = """
+Aligned. The observed behaviour now matches design sec-input-context ("the
+daemon submits the operator input…", with the mode part of the digest and of the
+submission), and the finding's real content is the process lesson, which the
+ledger keeps.
+
+Verification the responder checked rather than took on trust:
+  - src/daemon.ts `submitInput` sets `whenBusy` from `message.mode` and omits the
+    key when the client named none, so an unnegotiated input keeps pi-durable's
+    own follow-up default;
+  - test/daemon.test.ts "queues an operator's steer as a steer, and a follow-up as
+    a follow-up" pins all three cases;
+  - the flipped projection row is in the suite that ran green in the gate run
+    recorded under F-7 (4716 tests, only the 8 jail-only failures).
+No reconciliation work follows: nothing in design.md, plan.toml or governance
+was wrong. The mapping of this finding to 4a74109 sitting inside PHASE-07's span
+is recorded, not corrected — PHASE ids and spans are immutable, and the phase
+sheet and notes.md both already say the fix rode the later phase on operator
+direction.
+"""
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "aligned"
+response = """
+Aligned. The observed behaviour now matches design sec-input-context ("the
+daemon submits the operator input…", with the mode part of the digest and of the
+submission), and the finding's real content is the process lesson, which the
+ledger keeps.
+
+Verification the responder checked rather than took on trust:
+  - src/daemon.ts `submitInput` sets `whenBusy` from `message.mode` and omits the
+    key when the client named none, so an unnegotiated input keeps pi-durable's
+    own follow-up default;
+  - test/daemon.test.ts "queues an operator's steer as a steer, and a follow-up as
+    a follow-up" pins all three cases;
+  - the flipped projection row is in the suite that ran green in the gate run
+    recorded under F-7 (4716 tests, only the 8 jail-only failures).
+No reconciliation work follows: nothing in design.md, plan.toml or governance
+was wrong. The mapping of this finding to 4a74109 sitting inside PHASE-07's span
+is recorded, not corrected — PHASE ids and spans are immutable, and the phase
+sheet and notes.md both already say the fix rode the later phase on operator
+direction.
+"""
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+
+[[finding]]
+id = "F-12"
+status = "verified"
+severity = "minor"
+title = "RV-032 reads STALE and 14 changes since baseline, but the design and its review are untouched since before implementation"
+detail = """
+Expected: the handover asks reconcile to judge whether the design moved after
+RV-032's review pass, and what that does to this audit's basis.
+
+Observed: it did not move. `.doctrine/slice/013/design.md` and
+`.doctrine/review/032/` were last committed in the same commit, 0354d33
+("plan(sl-013): define topic workflow implementation phases", 2026-11-01
+01:38:48), which precedes every implementation commit in the slice's boundaries.
+`doctrine design show 13` reports all ten sections `review=current` at revision
+112, and the revision-112 log lines are review attestations and act records
+(`review_attested`, `act_recorded`, `stage_moved`), not design edits.
+
+`doctrine review status RV-032` reports `done · await=none · concluded` and
+`cache: stale (README.md, emacs/malebolge.el, src/*.ts, test/*.ts …)`: the
+staleness is the primed path-set's hash, moved because implementation edited the
+files the selectors name — which is what a design-target selector is for. It is
+an optimisation signal, not a gate (`lib:reference/review-ledger.md` §2), and it
+is not evidence of design drift.
+
+So the audit's basis is the reviewed, locked design, and RV-032's 29 findings
+(all terminal) were dispositioned against exactly this text. Reconcile inherits
+no design-drift question from the run's counters; it inherits F-3 and F-4, which
+are about the selectors and the impact section rather than about design content.
+"""
+disposition = "aligned"
+response = """
+Aligned, and it answers the handover's question with a definite no.
+
+Evidence checked: `git log -1 -- .doctrine/slice/013/design.md` and
+`git log -1 -- .doctrine/review/032/` both resolve to 0354d33 (2026-11-01
+01:38:48), which precedes the first implementation commit recorded in
+boundaries.toml (PHASE-01 starts at f82c798); all ten design sections read
+`review=current` at revision 112; and the revision-112 change log contains only
+attestations and act records. The run's "changes since baseline" counter and the
+review's cached staleness both move for reasons other than design prose.
+
+So this audit judges the locked, reviewed design, and reconcile inherits no
+design-drift question. The two design-surface items it does inherit are F-3
+(prune four over-declared selectors) and F-4 (declare entry-kinds.ts and the
+re-exports) — both about the design's *footprint* statement, neither about its
+content.
+"""
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "aligned"
+response = """
+Aligned, and it answers the handover's question with a definite no.
+
+Evidence checked: `git log -1 -- .doctrine/slice/013/design.md` and
+`git log -1 -- .doctrine/review/032/` both resolve to 0354d33 (2026-11-01
+01:38:48), which precedes the first implementation commit recorded in
+boundaries.toml (PHASE-01 starts at f82c798); all ten design sections read
+`review=current` at revision 112; and the revision-112 change log contains only
+attestations and act records. The run's "changes since baseline" counter and the
+review's cached staleness both move for reasons other than design prose.
+
+So this audit judges the locked, reviewed design, and reconcile inherits no
+design-drift question. The two design-surface items it does inherit are F-3
+(prune four over-declared selectors) and F-4 (declare entry-kinds.ts and the
+re-exports) — both about the design's *footprint* statement, neither about its
+content.
+"""
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+
+[[finding]]
+id = "F-13"
+status = "verified"
+severity = "minor"
+title = "The Emacs client's tracked-submission list is unbounded, though design sec-compatibility requires a surfaced bound"
+detail = """
+Expected: design sec-compatibility, final paragraph — "Bound watchers and copies,
+clean them up after known placement or explicit dismissal, and surface the limit
+before accepting more tracked submissions rather than silently losing recovery."
+
+Observed: the daemon half is built and bounded — MAX_TRACKED_SETTLEMENTS = 64 in
+src/daemon.ts, with reportAtLimit surfacing the limit instead of dropping a
+submission silently, and the tests cover the refusal. The client half is not:
+notes.md § Open (recorded, not filed) records that the Emacs client's `:pending`
+list is unbounded and that "an identical resend after a terminal outcome appends
+a second entry with the same request id, so one id maps to two tracked entries".
+No ERT test bounds it, and nothing surfaces a limit in the draft.
+
+This is a design requirement that one half of the implementation met, disclosed
+by the slice and left unfiled because `doctrine backlog new` could not allocate
+an id in this jail. It is not a PHASE-06 EX-3 failure as worded ("retains queued
+copies, handles withdrawal, snapshots, status updates, reconnect, hostile text
+and newer draft edits") — those all hold — but design sec-compatibility asks for
+more than EX-3 lists, and the audit reads the design as the higher authority.
+"""
+disposition = "follow-up"
+response = """
+Follow-up, filed: IMP-031 "Bound the Emacs client's tracked submissions and drop
+an entry once its outcome is known (SL-013 design sec-compatibility)".
+
+Why follow-up rather than fix-now: reconcile is the writer of reconciled truth,
+not of client code, and the gap is a design requirement the implementation
+reached on one side of the wire only — the daemon bounds and surfaces
+(MAX_TRACKED_SETTLEMENTS, reportAtLimit), the Lisp does not. Fixing it means
+choosing a bound, deciding what "known outcome" means for a retained copy the
+operator may still want (design says "explicit dismissal"), and an ERT test for
+both — a small slice, not a reconcile edit.
+
+Why not tolerated: design sec-compatibility states the requirement in its own
+paragraph and the slice's own notes call the missing half a defect, so accepting
+it would normalise drift the design does not permit.
+"""
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "follow-up"
+response = """
+Follow-up, filed: IMP-031 "Bound the Emacs client's tracked submissions and drop
+an entry once its outcome is known (SL-013 design sec-compatibility)".
+
+Why follow-up rather than fix-now: reconcile is the writer of reconciled truth,
+not of client code, and the gap is a design requirement the implementation
+reached on one side of the wire only — the daemon bounds and surfaces
+(MAX_TRACKED_SETTLEMENTS, reportAtLimit), the Lisp does not. Fixing it means
+choosing a bound, deciding what "known outcome" means for a retained copy the
+operator may still want (design says "explicit dismissal"), and an ERT test for
+both — a small slice, not a reconcile edit.
+
+Why not tolerated: design sec-compatibility states the requirement in its own
+paragraph and the slice's own notes call the missing half a defect, so accepting
+it would normalise drift the design does not permit.
+"""
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+
+[[finding]]
+id = "F-14"
+status = "verified"
+severity = "minor"
+title = "SATAN_CWD's q-attribution consumers are unchecked, and the gap is unfiled"
+detail = """
+Raised a second time: the first attempt collided with a concurrent raise on the
+ledger lock, and its record was overwritten by the selector finding that became
+F-2 (now withdrawn). Same observation, restated.
+
+Expected: design sec-room-cwd requires the SATAN_CWD reconciliation to "check the
+consumers of SATAN_CWD, including q attribution"; PHASE-01 EX-1 repeats it.
+
+Observed: notes.md § PHASE-01 records that the room's `~/db/q` source is
+unavailable on the host, that `q spawn` reads six SATAN variables and stores
+empty ones as NULL in `mem.origin` (operator-pasted, via SL-004), that cwd
+participates in the origin key only as an operator report, and that the actual
+effect of the changed room cwd on future origin attribution is unverified. The
+step is honest and precise; what is missing is an owner — the item sat in
+notes.md § Open (recorded, not filed) because `doctrine backlog new` could not
+allocate in this jail.
+
+The behaviour is not in doubt: src/daemon-env.ts builds every room environment's
+cwd as the room home and conversationVars derives SATAN_CWD from it, which is
+what DEC-022 now says. What remains unproven is what a downstream q consumer does
+with the changed value. Filed as RSK-005 during this audit's harvest.
+"""
+disposition = "tolerated"
+response = """
+Consciously accepted as an unverified downstream effect, for three reasons.
+
+First, the design anticipated it: sec-room-cwd says to check "the consumers of
+SATAN_CWD, including q attribution", and the slice checked the ones it could
+reach, recording that the room's `~/db/q` source is not available on the host.
+Second, the change is a value change, not a shape change — SATAN_CWD still names
+the effective tool directory, and DEC-022's amendment says a different directory
+is now the effective one; nothing about the variable's meaning or format moved.
+Third, the alternative is worse: inventing a q code change from an operator
+report (that cwd participates in the origin key) would be a governance claim this
+slice cannot test.
+
+Filed as RSK-005 so the risk outlives the slice rather than only the ledger. What
+it leaves standing is on the synthesis: a room conversation that stored one cwd
+now runs its tools in another, so a q consumer keying on cwd may attribute future
+work differently from its history, and a new origin fragmenting retrieval is
+unverified — not safe.
+"""
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "tolerated"
+response = """
+Consciously accepted as an unverified downstream effect, for three reasons.
+
+First, the design anticipated it: sec-room-cwd says to check "the consumers of
+SATAN_CWD, including q attribution", and the slice checked the ones it could
+reach, recording that the room's `~/db/q` source is not available on the host.
+Second, the change is a value change, not a shape change — SATAN_CWD still names
+the effective tool directory, and DEC-022's amendment says a different directory
+is now the effective one; nothing about the variable's meaning or format moved.
+Third, the alternative is worse: inventing a q code change from an operator
+report (that cwd participates in the origin key) would be a governance claim this
+slice cannot test.
+
+Filed as RSK-005 so the risk outlives the slice rather than only the ledger. What
+it leaves standing is on the synthesis: a room conversation that stored one cwd
+now runs its tools in another, so a q consumer keying on cwd may attribute future
+work differently from its history, and a new origin fragmenting retrieval is
+unverified — not safe.
+"""
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+
+# Findings are append-only `[[finding]]` tables, added by `review raise`.
+# Empty here at creation — a fresh review is Active, awaiting the raiser.

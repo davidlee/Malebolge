@@ -1,0 +1,46 @@
+memory_uid = "mem_01a19f40e6c07c8194e81460a6807558"
+memory_key = "mem.fact.malebolge.jail-local-id-reservation"
+schema_version = 1
+memory_type = "fact"
+status = "active"
+title = 'This jail cannot fetch refs/doctrine/reservation/*, so doctrine id allocation needs [reservation] reach = "local"'
+summary = """GIT_SSH_COMMAND points at a git-ssh-disabled wrapper absent from the jail's /nix/store, so every allocating doctrine verb fails with 'reservation remote origin unreachable and local fallback declined'. With reach = "local" in .doctrine/doctrine.toml, ids allocate from this checkout's own counter."""
+created = "2026-11-03"
+updated = "2026-11-03"
+
+[scope]
+paths = []
+globs = []
+commands = []
+tags = ["doctrine", "jail"]
+workspace = "default"
+repo = "github.com/davidlee/Malebolge"
+repo_id_kind = "remote"
+repo_id_confidence = "high"
+
+[git]
+anchor_kind = "checkout_state"
+commit = ""
+tree = "04110c27099d7ff2652f01c081127665182179eb"
+ref_name = "refs/heads/main"
+checkout_state_id = "40e05b7eb762b69c1e347c7855da1cdb52bfef7ccc8692460d6512c6b98f6588"
+base_commit = "447188c9cb02432c081e76dfe842be2a028f5fc3"
+verified_sha = ""
+normalizer = "forget.checkout.v1"
+
+[review]
+verification_state = "unverified"
+reviewed = ""
+review_by = ""
+
+[trust]
+trust_level = "medium"
+
+[ranking]
+severity = "none"
+weight = 0
+
+[[source]]
+kind = "slice"
+ref = "SL-013"
+

@@ -32,7 +32,7 @@ Doctrine records and the config fix are uncommitted. No project gate was run.
 
 ## Harvest
 <!-- single-copy: updated in place each harvest; ids only, never restated content -->
-fresh-as-of: 2026-11-03 · PHASE-07 · e55ee6c
+fresh-as-of: 2026-11-03 · audit (RV-033) · 447188c
 
 ### Produced
 
@@ -43,40 +43,49 @@ fresh-as-of: 2026-11-03 · PHASE-07 · e55ee6c
   Emacs key list guarded by a map walk, README brought to the client; host
   verified (`d2a6cf5`..`e55ee6c`, notes `23ec8f8`; boundary
   `d2a6cf5..e55ee6c`).
+- audit done — RV-033: conformance pass over all seven phases, 13 terminal
+  findings, no blocker, reconciliation brief written; slice moved
+  `audit → reconcile`.
 - `src/daemon.ts` — an operator's `mode` reaches the submission's `whenBusy`,
   so a steer is a steer in the durable queue (`4a74109`).
 - `src/attach-invocation.ts` — owns `USAGE`, `HELP` and `helpRequested`; the
   grammar's prose sits with the grammar.
 - gate — `biome format`, `eslint --max-warnings 0`, `tsc --noEmit` clean;
   `vitest` 4716 tests with 8 known jail-only failures; on the host `just ert`
-  208/208 and `just smoke` pass at `e55ee6c`. `doctrine check gate` not run.
+  208/208 and `just smoke` pass at `e55ee6c`. `doctrine check gate` not run
+  (CHR-001); the audit re-ran `just check` at `447188c` with the same result.
+- minted — RSK-005 (q attribution after the room cwd change), IMP-031 (bound
+  the Emacs client's tracked submissions), IMP-032 (empty-topic prompt is a
+  dead end), IMP-033 (ask the daemon for a topic's allowed toolsets).
 
 ### Learned
 
 - `mem.pattern.malebolge.biome-from-the-flake` — format with the flake binary.
 - `mem.pattern.test.vitest-each-single-array-arg` — rows spread, and a stub
   that binds a generic name captures its caller.
+- `mem.pattern.doctrine.review-raise-not-atomic` — two raises issued together
+  read the same next id and one overwrites the other; raise serially.
+- `mem.fact.malebolge.jail-local-id-reservation` — id allocation needs
+  `[reservation] reach = "local"` here, and the counter is checkout-local.
 - A completed phase's own test can enshrine a defect: the queue projection
   recorded an operator steer as a follow-up, with a comment rationalising it.
+- The SL013/1 digest's ERT vectors, recomputed from the TypeScript encoder in
+  Node, match byte for byte including multibyte — the encoders agree.
 
 ### Open
 
 - QUE-001 — host-context note admission and ordering.
 - ISS-008 — daemon jail and mail isolation audit; the docs must keep it open.
-- unfiled — `doctrine backlog new` cannot reserve an id in this jail (it
-  fetches `refs/doctrine/reservation/*` through an absent wrapper). Carried:
-  unbounded `:pending` with no cleanup after a known placement; an empty-topic
-  conversation prompt that is a dead end; `malebolge--toolsets` duplicating the
-  daemon's room toolset list; and the class of wire field nothing reads, which
-  the dropped operator `mode` belonged to.
+- RSK-005 — q attribution after the room cwd change is unverified.
+- IMP-031, IMP-032, IMP-033 — the client-side submission bound, the empty-topic
+  dead end, and the duplicated toolset list.
+- CHR-001 — `doctrine check gate` has no `just gate` recipe to run.
+- IMP-008 — HELP's page limit, waits and truncation text are literals copied
+  from the constants they describe.
 - VH-1 — the live-daemon Emacs workflow has never been run; the procedure is in
   the phase sheet.
-- selector question for reconcile — `slice conformance 13` lists 26 undeclared
-  paths: other slices' artefacts inside earlier phase spans, plus this slice's
-  own `research/` and `notes.md`.
-- design run `dr-01a190ca-bf6c` reports RV-032 STALE and 14 changes since its
-  declared baseline — reconcile should judge whether the design moved after the
-  review pass and what that does to the audit's basis.
+- reconcile owes three per-slice edits and two registry verbs; RV-033's
+  Reconciliation Brief is the list.
 
 ## Further review after RV-032
 
@@ -1166,3 +1175,55 @@ Evidence for the phase's criteria:
   binaries actually in play, `just daemon`, `just attach`, then the Emacs
   workflow through the chooser, `C-c C-c`, `C-c C-f`, `C-u C-c C-d` and a queue
   withdrawal). It is handed over, not asserted.
+
+### Audit (RV-033) — the conformance pass
+
+Run at `447188c`, in the primary checkout, over the locked design (revision 112)
+and `plan.toml`'s thirteen verification criteria. Thirteen terminal findings and
+one withdrawn duplicate; no blocker, so `audit → reconcile` is open. The ledger,
+the Synthesis and the Reconciliation Brief are RV-033's
+(`doctrine review show RV-033 --full`); this section is what survives in the
+slice's own record.
+
+Dispositions, by what reconcile must do:
+
+- **fix-now** — F-1 (append the SATAN DEC-104/107 amendment trail, or say who
+  holds it), F-5 (correct § PHASE-06's "other slices' artefacts" sentence), F-6
+  (untrack `.vitest/json/output.json`, ignore `.vitest/`).
+- **design-wrong** — F-3 (four over-declared `design-target` selectors), F-4
+  (`src/entry-kinds.ts` and the threads/wake re-exports undeclared).
+- **follow-up** — F-7 → CHR-001, F-10 → IMP-008, F-13 → IMP-031.
+- **tolerated** — F-14 (q attribution unverified, RSK-005), F-8 (VH-1 never run),
+  F-9 (wake and bridge turns not driven).
+- **aligned** — F-11 (the steer defect, fixed at `4a74109`), F-12 (RV-032's
+  staleness is the primed path-set, not design drift).
+
+Two things the audit verified that no phase had proved:
+
+- The SL013/1 digest's seven ERT vectors were recomputed from the TypeScript
+  encoding in Node — `canonicalInput` in `src/protocol.ts` — and match the Lisp
+  literals byte for byte, multibyte included. `malebolge--digest` and
+  `canonicalInput` agree, rather than each agreeing with itself.
+- Nothing the slice wrote claims isolation. README's toolset sentence, the HELP
+  guide, both mode docstrings and the key summaries describe what is selected,
+  never what is enforced, and ISS-008 is named as open exactly where a toolset is
+  described.
+
+What the audit could not do: read SATAN's own decision records (`~/dev/satan` is
+an empty mount in this jail), inspect the room's q source, or run any live
+Emacs-to-daemon workflow (no `emacs`, no `nix`, no daemon). `doctrine check gate`
+also refuses here — the justfile has `check`, not `gate` — so the gate was run by
+hand: fmt-check clean apart from the six pre-existing broken-symlink warnings,
+eslint and tsc clean, vitest 4716 with the documented 8 jail-only failures.
+
+- audit — decided: treat every PHASE-04/05 projection and admission expectation as
+  a claim to be re-read, after PHASE-06's suite was found enshrining a defect; the
+  re-read found that one and no other, and the human-origin, admission-status and
+  queue-race tests all hold.
+- audit — decided: record the one duplicate finding (F-2, withdrawn) with its
+  cause in the ledger rather than renumbering; the race that made it is
+  `mem.pattern.doctrine.review-raise-not-atomic`.
+- audit — tolerated: the client's unbounded tracked-submission list is a design
+  requirement the daemon half met and the Lisp half did not; filed as IMP-031
+  rather than fixed in reconcile, which writes reconciled truth and not client
+  code.

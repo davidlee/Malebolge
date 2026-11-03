@@ -1,0 +1,46 @@
+memory_uid = "mem_01a19f40d0bc7492b709809e61be2cea"
+memory_key = "mem.pattern.doctrine.review-raise-not-atomic"
+schema_version = 1
+memory_type = "pattern"
+status = "active"
+title = "A doctrine review's per-ledger lock serialises invocations but does not make two concurrent raises atomic"
+summary = "Two raises issued in one turn both compute the same next finding id; the second overwrites the first's title and detail, and the lock error lands on a third call. Raise serially, one review verb per invocation."
+created = "2026-11-03"
+updated = "2026-11-03"
+
+[scope]
+paths = []
+globs = []
+commands = []
+tags = ["doctrine", "review"]
+workspace = "default"
+repo = "github.com/davidlee/Malebolge"
+repo_id_kind = "remote"
+repo_id_confidence = "high"
+
+[git]
+anchor_kind = "checkout_state"
+commit = ""
+tree = "04110c27099d7ff2652f01c081127665182179eb"
+ref_name = "refs/heads/main"
+checkout_state_id = "2949db27b58bdb05becf56f1bfc4a4b5a71ab895d9f9aa1e7160841f8ab697ef"
+base_commit = "447188c9cb02432c081e76dfe842be2a028f5fc3"
+verified_sha = ""
+normalizer = "forget.checkout.v1"
+
+[review]
+verification_state = "unverified"
+reviewed = ""
+review_by = ""
+
+[trust]
+trust_level = "medium"
+
+[ranking]
+severity = "none"
+weight = 0
+
+[[source]]
+kind = "review"
+ref = "RV-033"
+
