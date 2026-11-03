@@ -124,6 +124,7 @@ One line per envelope decision: phase · what · why · tier (decided / deferred
 - PHASE-09 · append creates the acts directory (parents) and returns non-nil on success; dismiss kills the buffer only when the append succeeded · a failed dismissed record must not look like a dismiss · decided
 - PHASE-09 · RSK-004 closed as obsolete (backlog edit) + related edge to DEC-119 · DEC-119 removed the class · decided
 - PHASE-09 · malebolge-mail--plan-file is now set but never read by the module (dismiss used it for the rename); left in place · removing it changes --show's signature across many tests; flag for audit · deferred
+- PHASE-07 · operator agreed to the cross-repo edits (2026-11-03, "1. agree"). ~/dev/satan 82e57bb: mkJailedMalebolge gains mailPlans (mkdir + chmod 0700 before bwrap, rw bind, MALEBOLGE_MAIL_PLANS); only the operator's hunk-free lines committed, their workspaceDepsRw WIP left unstaged. ~/flakes 683ca044 passes ~/.local/state/malebolge/mail-plans. Built the launcher with mailPlans: bind and env present. Not pushed; ~/flakes pins satan from GitHub, so it needs push + `nix flake update satan` before the switch · user act, recorded
 
 ## Implementation passes
 
