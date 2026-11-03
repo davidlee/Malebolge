@@ -1771,13 +1771,16 @@ so the act log lives outside the plans directory."
   "The summary the ephemeral-group stub builds: (MESSAGE-ID GROUP UID) each.
 The article number of a spec is its 1-based position.")
 (defvar malebolge-mail-test--summary nil
-  "The summary buffer the ephemeral-group stub made.")
+  "The latest summary buffer the ephemeral-group stub made.")
+(defvar malebolge-mail-test--summaries nil
+  "Every summary buffer the ephemeral-group stub made, for cleanup.")
 (defvar malebolge-mail-test--movable :all
   "Articles the `gnus-summary-move-article' stub moves: `:all' or a list.")
 
 (defun malebolge-mail-test--summary-buffer (group specs)
-  "A summary buffer for GROUP over SPECS, with Gnus's real data shapes."
-  (with-current-buffer (generate-new-buffer " *malebolge-mail-summary*")
+  "A summary buffer for GROUP over SPECS, with Gnus's real data shapes.
+It is named as Gnus names it."
+  (with-current-buffer (generate-new-buffer (gnus-summary-buffer-name group))
     (setq-local gnus-newsgroup-name group)
     (setq-local gnus-newsgroup-selection
                 (vconcat (mapcar (lambda (spec) (vector (nth 1 spec) (nth 2 spec) 0))
@@ -1801,14 +1804,19 @@ The article number of a spec is its 1-based position.")
                                              _quit-config _request-only
                                              _select-articles parameters
                                              _number)
-  "Stand-in for `gnus-group-read-ephemeral-group'."
+  "Stand-in for `gnus-group-read-ephemeral-group'.
+Like `gnus-summary-setup-buffer', it reuses an existing summary buffer
+unchanged."
   (push (list 'open group parameters) malebolge-mail-test--calls)
   (when malebolge-mail-test--specs
-    (let ((name (concat "nnselect:" group)))
-      (setq malebolge-mail-test--summary
-            (malebolge-mail-test--summary-buffer
-             name malebolge-mail-test--specs))
-      (set-buffer malebolge-mail-test--summary)
+    (let* ((name (concat "nnselect:" group))
+           (existing (get-buffer (gnus-summary-buffer-name name))))
+      (set-buffer
+       (or existing
+           (let ((buffer (malebolge-mail-test--summary-buffer
+                          name malebolge-mail-test--specs)))
+             (push buffer malebolge-mail-test--summaries)
+             (setq malebolge-mail-test--summary buffer))))
       name)))
 
 (defun malebolge-mail-test--stub-move (&optional n to-newsgroup select-method
@@ -1831,6 +1839,7 @@ it opens nothing); ALIVE is what `gnus-alive-p' answers."
   `(malebolge-mail-test--with-plans-dir _dir
      (let ((malebolge-mail-test--calls nil)
            (malebolge-mail-test--summary nil)
+           (malebolge-mail-test--summaries nil)
            (malebolge-mail-test--movable :all)
            (malebolge-mail-test--specs ,specs)
            (malebolge-mail--staged nil)
@@ -1859,8 +1868,9 @@ it opens nothing); ALIVE is what `gnus-alive-p' answers."
                   #'malebolge-mail-test--stub-move))
          (unwind-protect
              (progn ,@body)
-           (when (buffer-live-p malebolge-mail-test--summary)
-             (kill-buffer malebolge-mail-test--summary))
+           (mapc #'kill-buffer
+                 (cl-remove-if-not #'buffer-live-p
+                                   malebolge-mail-test--summaries))
            (remove-hook 'gnus-summary-article-move-hook #'malebolge-mail--on-move)
            (advice-remove 'nnselect-push-info #'malebolge-mail--bind-pushing)
            (advice-remove 'gnus-request-set-mark #'malebolge-mail--on-set-mark))))))
@@ -2135,11 +2145,59 @@ It runs in the plan buffer, point on the line's heading."
     (should-not (malebolge-mail-test--calls 'mark))
     (should-not (malebolge-mail-test--acts))))
 
-(ert-deftest malebolge-mail-open-line-reopening-replaces-the-staged-entry ()
+(defun malebolge-mail-test--unmark-process (article)
+  "Remove ARTICLE's process mark in the summary, as the operator does."
+  (with-current-buffer malebolge-mail-test--summary
+    (setq gnus-newsgroup-processable
+          (delq article gnus-newsgroup-processable))))
+
+(ert-deftest malebolge-mail-open-line-reopening-a-live-summary-restages-nothing ()
+  "A second RET on a staged line with a live summary only switches to it."
+  :tags '(malebolge-mail-open-line processable)
   (malebolge-mail-test--with-gnus malebolge-mail-test--line-1-specs t
     (malebolge-mail-test--open-line 1)
+    (malebolge-mail-test--unmark-process 1)
+    (let ((calls (copy-sequence malebolge-mail-test--calls))
+          (processable (buffer-local-value 'gnus-newsgroup-processable
+                                           malebolge-mail-test--summary)))
+      (should (equal processable '(2)))
+      (malebolge-mail-test--open-line 1)
+      (should (= 1 (length (malebolge-mail-test--calls 'open))))
+      (should (equal malebolge-mail-test--calls calls))
+      (should (equal (buffer-local-value 'gnus-newsgroup-processable
+                                         malebolge-mail-test--summary)
+                     processable))
+      (should (eq (window-buffer) malebolge-mail-test--summary))
+      (should-not (malebolge-mail-test--acts))
+      (should (= 1 (length malebolge-mail--staged))))))
+
+(ert-deftest malebolge-mail-open-line-reopening-after-quit-stages-again ()
+  "Once the staged summary is gone, RET stages from scratch, one entry."
+  :tags '(malebolge-mail-open-line processable)
+  (malebolge-mail-test--with-gnus malebolge-mail-test--line-1-specs t
     (malebolge-mail-test--open-line 1)
+    (kill-buffer malebolge-mail-test--summary)
+    (malebolge-mail-test--open-line 1)
+    (should (= 2 (length (malebolge-mail-test--calls 'open))))
+    (should (equal (malebolge-mail-test--sorted
+                    (buffer-local-value 'gnus-newsgroup-processable
+                                        malebolge-mail-test--summary))
+                   '(1 2)))
+    (should (= 4 (length (malebolge-mail-test--calls 'process))))
     (should (= 1 (length malebolge-mail--staged)))))
+
+(ert-deftest malebolge-mail-open-line-live-summary-of-another-line-stages ()
+  "A live summary is reused only for its own plan and line."
+  :tags '(malebolge-mail-open-line processable)
+  (malebolge-mail-test--with-gnus malebolge-mail-test--line-1-specs t
+    (malebolge-mail-test--open-line 1)
+    (malebolge-mail-test--open-line 2)
+    (should (= 2 (length (malebolge-mail-test--calls 'open))))
+    ;; Line 1's live summary, but recorded for another plan.
+    (setcar (cdr (assoc malebolge-mail-test--line-1-group malebolge-mail--staged))
+            "other-plan")
+    (malebolge-mail-test--open-line 1)
+    (should (= 3 (length (malebolge-mail-test--calls 'open))))))
 
 (ert-deftest malebolge-mail-open-line-summary-format-holds-no-plan-text ()
   "The eval'd summary-line-format group parameter is built from Gnus's own."
@@ -2149,8 +2207,70 @@ It runs in the plan buffer, point on the line's heading."
            (form (cadr (assq 'gnus-summary-line-format params))))
       (should (stringp form))
       (should (string-match-p "%uM" form))
-      (should (string-suffix-p gnus-summary-line-format form))
+      (should (string-prefix-p (string-remove-suffix "\n" gnus-summary-line-format)
+                               form))
       (should-not (string-match-p "example" form)))))
+
+(ert-deftest malebolge-mail--staged-line-format-puts-the-label-last ()
+  (should (equal (malebolge-mail--staged-line-format "%U%R %s\n") "%U%R %s %uM\n"))
+  (should (equal (malebolge-mail--staged-line-format "%U%R %s") "%U%R %s %uM")))
+
+(defconst malebolge-mail-test--custom-line-format "%U%R%z %-10,10n %s\n"
+  "A summary line format unlike Gnus's default.")
+
+(defun malebolge-mail-test--compute-mark-positions (format)
+  "Gnus's `gnus-summary-mark-positions' for summary line FORMAT."
+  (with-temp-buffer
+    (let ((gnus-summary-buffer (current-buffer)))
+      (setq-local gnus-summary-line-format-spec
+                  (gnus-parse-format format gnus-summary-line-format-alist t))
+      (gnus-update-summary-mark-positions)
+      gnus-summary-mark-positions)))
+
+(defun malebolge-mail-test--insert-summary-line (format number)
+  "Insert the unread summary line of article NUMBER per FORMAT; return the text.
+It runs in the current buffer, as the summary buffer."
+  (let ((gnus-summary-buffer (current-buffer))
+        (gnus-visual nil)
+        (gnus-newsgroup-data gnus--dummy-data-list))
+    (setq-local gnus-summary-line-format-spec
+                (gnus-parse-format format gnus-summary-line-format-alist t))
+    (gnus-update-summary-mark-positions)
+    (gnus-summary-insert-line
+     (make-full-mail-header number "subject" "from <f@x>" "date"
+                            (format "<m%d@example.com>" number))
+     0 nil nil gnus-unread-mark nil nil "subject")
+    (buffer-string)))
+
+(ert-deftest malebolge-mail-staged-line-format-keeps-gnus-mark-positions ()
+  "The label sits after the format, so the mark columns do not move."
+  :tags '(gnus-summary-mark-positions)
+  (dolist (format (list gnus-summary-line-format
+                        malebolge-mail-test--custom-line-format))
+    (should (equal (malebolge-mail-test--compute-mark-positions
+                    (malebolge-mail--staged-line-format format))
+                   (malebolge-mail-test--compute-mark-positions format)))))
+
+(ert-deftest malebolge-mail-staged-line-keeps-its-label-and-marks ()
+  "On a staged article's line the unread mark is at its computed column."
+  :tags '(gnus-summary-mark-positions)
+  (dolist (format (list gnus-summary-line-format
+                        malebolge-mail-test--custom-line-format))
+    (let ((malebolge-mail--staged
+           (list (list "nnselect:g" malebolge-mail-test--plan-id
+                       (malebolge-mail-test--plan-line
+                        (malebolge-mail-test--golden) 1)
+                       '(("m1@example.com" 1 "nnimap+fastmail:INBOX" 3001)))))
+          (staged-format (malebolge-mail--staged-line-format format)))
+      (with-temp-buffer
+        (setq-local gnus-newsgroup-name "nnselect:g")
+        (let* ((text (malebolge-mail-test--insert-summary-line staged-format 1))
+               (label (gnus-user-format-function-M
+                       (make-full-mail-header 1 "s" "f" "d" "<m1@example.com>")))
+               (unread (alist-get 'unread gnus-summary-mark-positions)))
+          (should-not (string-empty-p label))
+          (should (string-suffix-p (concat label "\n") text))
+          (should (eq (aref text unread) gnus-unread-mark)))))))
 
 (ert-deftest malebolge-mail-open-line-needs-a-running-gnus ()
   "With Gnus not alive it is a user-error, and nothing is installed or opened."

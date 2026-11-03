@@ -88,6 +88,7 @@
 (declare-function gnus-group-read-ephemeral-group "gnus-group"
                   (group method &optional activate quit-config request-only
                          select-articles parameters number))
+(declare-function gnus-summary-buffer-name "gnus-sum" (group))
 (declare-function gnus-summary-limit "gnus-sum" (articles &optional pop))
 (declare-function gnus-summary-mark-article "gnus-sum"
                   (&optional article mark no-expire))
@@ -1135,7 +1136,9 @@ staged summary, and its real GROUP and UID."
 
 (defvar malebolge-mail--staged nil
   "Alist from a staged summary's group name to its `malebolge-mail--stage'.
-Reopening a line replaces its entry.  It lasts the session.")
+An entry lives as long as its summary; opening the line again while
+that summary is live switches to it, and only a new summary replaces
+the entry.  It lasts the session.")
 
 (defvar malebolge-mail--via nil
   "\"malebolge\" while `malebolge-mail-move' runs, else nil.
@@ -1245,6 +1248,13 @@ than read and tick give nothing."
   "Return STAGE's entry for ARTICLE, or nil."
   (cl-find article (malebolge-mail--stage-entries stage)
            :key #'malebolge-mail--entry-article))
+
+(defun malebolge-mail--staged-line-format (format)
+  "Return summary line FORMAT with the staged-action column \" %uM\".
+The column goes last, so it shifts no mark column Gnus computed."
+  (if (string-suffix-p "\n" format)
+      (concat (substring format 0 -1) " %uM\n")
+    (concat format " %uM")))
 
 (defun malebolge-mail--staged-label (line)
   "Return the short upper-case staged action for LINE, with its target."
@@ -1371,7 +1381,8 @@ Gnus is never started from here."
 (defun malebolge-mail--group-parameters (line)
   "Return the ephemeral group parameters searching LINE's messages.
 The summary line format is evaluated by Gnus, so it is built from the
-operator's own format only, never from plan text."
+operator's own format only, never from plan text; the staged label is
+appended to it (see `malebolge-mail--staged-line-format')."
   (let ((query (malebolge-mail--query
                 (mapcar (lambda (message) (alist-get 'message_id message))
                         (alist-get 'messages line))))
@@ -1384,7 +1395,8 @@ operator's own format only, never from plan text."
                                   (cons 'search-group-spec groups)))))
           (cons 'nnselect-artlist nil)
           (list 'gnus-summary-line-format
-                (concat "%uM " gnus-summary-line-format)))))
+                (malebolge-mail--staged-line-format
+                 gnus-summary-line-format)))))
 
 (defun malebolge-mail--found-articles ()
   "Return a `malebolge-mail--found' for each article of the current summary."
@@ -1409,6 +1421,14 @@ operator's own format only, never from plan text."
     ("flag" (gnus-summary-mark-article article gnus-ticked-mark t))
     ((pred (lambda (name) (member name malebolge-mail--move-actions)))
      (gnus-summary-set-process-mark article))))
+
+(defun malebolge-mail--live-summary (plan-id number)
+  "Return the live summary buffer staging NUMBER of plan PLAN-ID, or nil."
+  (cl-loop for (group . stage) in malebolge-mail--staged
+           when (and (equal (malebolge-mail--stage-plan-id stage) plan-id)
+                     (equal (alist-get 'line (malebolge-mail--stage-line stage))
+                            number))
+           return (get-buffer (gnus-summary-buffer-name group))))
 
 (defun malebolge-mail--open-stage (plan-id line)
   "Open LINE of plan PLAN-ID as a staged summary and log what is missing."
@@ -1441,7 +1461,8 @@ operator's own format only, never from plan text."
 ;;;###autoload
 (defun malebolge-mail-open-line ()
   "Stage the plan line at point in a Gnus summary of its messages.
-Gnus must already be running.  The line's action is marked, not applied."
+Gnus must already be running.  The line's action is marked, not applied.
+A line whose staged summary is still live is only switched to."
   (interactive)
   (malebolge-mail--acts-directory)
   (let* ((plan (or malebolge-mail--plan
@@ -1451,7 +1472,14 @@ Gnus must already be running.  The line's action is marked, not applied."
       (user-error "Point is not on a plan line"))
     (malebolge-mail--require-gnus)
     (malebolge-mail--install-capture)
-    (malebolge-mail--open-stage (alist-get 'id plan) line)))
+    (let ((id (alist-get 'id plan)))
+      (if-let* ((summary (malebolge-mail--live-summary
+                          id (alist-get 'line line))))
+          (progn
+            (pop-to-buffer-same-window summary)
+            (message "malebolge-mail: line %s is already staged; quit its summary to stage again"
+                     (alist-get 'line line)))
+        (malebolge-mail--open-stage id line)))))
 
 (defun malebolge-mail-move ()
   "Move the process-marked articles of the staged line to its target.
