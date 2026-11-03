@@ -1115,3 +1115,40 @@ Evidence here: `test/daemon.test.ts` 149/149, full suite 4716 tests with 4708
 passing and the same 8 jail-only failures; `tsc`, `eslint` and the flake's
 `biome format` clean. The flip is deliberate and disclosed, not a weakened
 assertion.
+
+### PHASE-07 host pass and evidence
+
+Host run at `e55ee6c` (tree clean, nothing uncommitted):
+
+- `just ert` — **208 tests, 208 as expected, 0 unexpected**, 5.8 s. The 34
+  `(mail)` failures that were the baseline through PHASE-06 are gone: other work
+  in this tree touched `test/malebolge-mail-ert.el` (the conformance view lists
+  it as undeclared), and the count is three higher than the 205 this phase
+  expected to see, so the mail suite grew as well. Nothing here depended on
+  those three.
+- `just smoke` — pass, the same twelve `ok -` lines. `test/emacs-attach-smoke.ts`
+  was not touched by this phase.
+
+The two things a real Emacs had to settle both settled: `key-description`
+renders the walked sequences as the docstring spells them (so the map guard is
+not vacuous), and the docstring is byte-compile clean under
+`byte-compile-error-on-warn t` after the Commentary's key list was removed.
+
+Evidence for the phase's criteria:
+
+- **VT-1** — `doctrine slice verify-vt 13` reports PASS for PHASE-07 VT-1 (it
+  had been failing while `--help` was absent from the invocation tests).
+- **VT-2** — `test/emacs-attach-smoke.ts` unchanged and green on the host.
+- **VA-1** — the repository gate: `biome format` (flake 2.5.15) clean apart from
+  the known FIFO `internalError/fs` entries under gitignored state,
+  `eslint --max-warnings 0` clean, `tsc --noEmit` clean, `vitest` 4716 tests
+  with 4708 passing and the same 8 jail-only failures (7
+  `project-context-probe`, 1 `room-behind`); documentation read against the
+  client's real keys and the parser's real refusals, which is how the drift
+  guards and the EX-10 door failure were found.
+- **VH-1** — **not run, and not claimed.** The jail has no Emacs and no running
+  daemon; every daemon in the smoke path is a fake. The procedure for a live
+  session is written in the phase sheet (host evidence procedure: identify the
+  binaries actually in play, `just daemon`, `just attach`, then the Emacs
+  workflow through the chooser, `C-c C-c`, `C-c C-f`, `C-u C-c C-d` and a queue
+  withdrawal). It is handed over, not asserted.
