@@ -1,0 +1,42 @@
+memory_uid = "mem_01a19f3522f87913868de29b2dff47a6"
+memory_key = "mem.pattern.malebolge.biome-from-the-flake"
+schema_version = 1
+memory_type = "pattern"
+status = "active"
+title = "Format with the flake's biome, not npx biome, in malebolge"
+summary = "just fmt-check runs the flake's biome 2.5.15; npx biome resolves a node_modules build that formats some lines differently."
+created = "2026-11-03"
+updated = "2026-11-03"
+
+[scope]
+paths = []
+globs = []
+commands = []
+tags = ["tooling", "biome", "gate"]
+workspace = "default"
+repo = "github.com/davidlee/Malebolge"
+repo_id_kind = "remote"
+repo_id_confidence = "high"
+
+[git]
+anchor_kind = "checkout_state"
+commit = ""
+tree = "a9044dd9e5718ea936a2653b81aae33a5edc662b"
+ref_name = "refs/heads/main"
+checkout_state_id = "061b32437c159a49d99f011a99276bb8a24f0643010f41e6b0f92f3c36116ac5"
+base_commit = "23ec8f8828f7ace84e3765b1cf96bf6f7015aa5c"
+verified_sha = ""
+normalizer = "forget.checkout.v1"
+
+[review]
+verification_state = "unverified"
+reviewed = ""
+review_by = ""
+
+[trust]
+trust_level = "medium"
+
+[ranking]
+severity = "medium"
+weight = 0
+

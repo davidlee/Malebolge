@@ -32,37 +32,51 @@ Doctrine records and the config fix are uncommitted. No project gate was run.
 
 ## Harvest
 <!-- single-copy: updated in place each harvest; ids only, never restated content -->
-fresh-as-of: 2026-11-01 · PHASE-06 in_progress (half A host-verified) · c5b432e
+fresh-as-of: 2026-11-03 · PHASE-07 · e55ee6c
 
 ### Produced
 
-- SL-013 — topic-first Emacs and CLI help design. PHASE-01–05 landed and
-  verified (`6f561af`, `daeaa73`, `da67de5`, `bdba731`, `045a905`, `875bc66`,
-  `bb85815`, `d339773`); PHASE-06 half A landed and host-verified
-  (`0c56fdd`…`7eb5258`, repairs `9518f0a`, `e8ff468`, `a45c634`, `ce03c2c`).
-- IDE-011 — human-readable conversation labels.
-- IDE-012 — pi-durable capability audit.
-- `src/entry-kinds.ts` — the entry-kind vocabulary in one root module, so no
-  root module reads a tier's private spelling (SL-027 §4.1).
+- PHASE-06 done — topic-first Emacs workflow, steer and follow-up, attachment
+  scoped host context; host-verified after three host-found fixture and script
+  defects (`2e20e9c`, `6dad956`, `a08cab7`; boundary `d339773..a08cab7`).
+- PHASE-07 done — the attach `--help` guide with a parser-drift guard, the
+  Emacs key list guarded by a map walk, README brought to the client; host
+  verified (`d2a6cf5`..`e55ee6c`, notes `23ec8f8`; boundary
+  `d2a6cf5..e55ee6c`).
+- `src/daemon.ts` — an operator's `mode` reaches the submission's `whenBusy`,
+  so a steer is a steer in the durable queue (`4a74109`).
+- `src/attach-invocation.ts` — owns `USAGE`, `HELP` and `helpRequested`; the
+  grammar's prose sits with the grammar.
+- gate — `biome format`, `eslint --max-warnings 0`, `tsc --noEmit` clean;
+  `vitest` 4716 tests with 8 known jail-only failures; on the host `just ert`
+  208/208 and `just smoke` pass at `e55ee6c`. `doctrine check gate` not run.
 
 ### Learned
 
-- DEC-118 — operator direction for room workflows and host context.
-- SL-013 PHASE-02..05 landing notes — the jail's gate set, its coverage and
-  emacs limits, and the eight pre-existing jail-only fake-git failures.
-- SL-013 PHASE-06 half A notes — the seven defects only a host run could find,
-  and the two static Lisp checks worth running before any host ERT.
+- `mem.pattern.malebolge.biome-from-the-flake` — format with the flake binary.
+- `mem.pattern.test.vitest-each-single-array-arg` — rows spread, and a stub
+  that binds a generic name captures its caller.
+- A completed phase's own test can enshrine a defect: the queue projection
+  recorded an operator steer as a follow-up, with a comment rationalising it.
 
 ### Open
 
-- QUE-001 — correct host-context note admission and ordering.
-- ISS-008 — daemon jail and mail isolation audit.
-- Audit-stage risks recorded per phase: cross-conversation request-id reuse
-  untested (PHASE-04); no operator-facing warning that a host-context note is
-  not atomic with its message, owed to PHASE-06/07 docs; `entry-kinds.ts`
-  should be confirmed against SL-027 §4.1 (PHASE-05); `slice conformance` reads
-  the DEC-022 record amendments and `notes.md` as undeclared slice paths, which
-  is a selector question for reconcile, not a phase defect.
+- QUE-001 — host-context note admission and ordering.
+- ISS-008 — daemon jail and mail isolation audit; the docs must keep it open.
+- unfiled — `doctrine backlog new` cannot reserve an id in this jail (it
+  fetches `refs/doctrine/reservation/*` through an absent wrapper). Carried:
+  unbounded `:pending` with no cleanup after a known placement; an empty-topic
+  conversation prompt that is a dead end; `malebolge--toolsets` duplicating the
+  daemon's room toolset list; and the class of wire field nothing reads, which
+  the dropped operator `mode` belonged to.
+- VH-1 — the live-daemon Emacs workflow has never been run; the procedure is in
+  the phase sheet.
+- selector question for reconcile — `slice conformance 13` lists 26 undeclared
+  paths: other slices' artefacts inside earlier phase spans, plus this slice's
+  own `research/` and `notes.md`.
+- design run `dr-01a190ca-bf6c` reports RV-032 STALE and 14 changes since its
+  declared baseline — reconcile should judge whether the design moved after the
+  review pass and what that does to the audit's basis.
 
 ## Further review after RV-032
 

@@ -1,0 +1,42 @@
+memory_uid = "mem_01a19f35231470309ca7c60c8dd57aeb"
+memory_key = "mem.pattern.test.vitest-each-single-array-arg"
+schema_version = 1
+memory_type = "pattern"
+status = "active"
+title = "vitest it.each spreads each row into positional arguments"
+summary = 'A row that is itself the argument list must be wrapped: it.each<[string[]]>([[["--new"]], ...]) for one argv array per case.'
+created = "2026-11-03"
+updated = "2026-11-03"
+
+[scope]
+paths = []
+globs = []
+commands = []
+tags = ["testing", "vitest", "ert", "footgun"]
+workspace = "default"
+repo = "github.com/davidlee/Malebolge"
+repo_id_kind = "remote"
+repo_id_confidence = "high"
+
+[git]
+anchor_kind = "checkout_state"
+commit = ""
+tree = "a9044dd9e5718ea936a2653b81aae33a5edc662b"
+ref_name = "refs/heads/main"
+checkout_state_id = "bec05f66ac27036e568b267cc3833d745c230c8ee7eda757a42f95dc77fab615"
+base_commit = "23ec8f8828f7ace84e3765b1cf96bf6f7015aa5c"
+verified_sha = ""
+normalizer = "forget.checkout.v1"
+
+[review]
+verification_state = "unverified"
+reviewed = ""
+review_by = ""
+
+[trust]
+trust_level = "medium"
+
+[ranking]
+severity = "medium"
+weight = 0
+
