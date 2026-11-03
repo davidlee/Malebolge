@@ -6,23 +6,29 @@ disposable phase sheet (`.doctrine/state/.../phase-NN.md`) that must survive
 
 ## Harvest
 <!-- single-copy: updated in place each harvest; ids only, never restated content -->
-fresh-as-of: 2026-10-31 · PHASE-01 · 657e797
+fresh-as-of: 2026-11-03 · PHASE-07 · f328445
 
 ### Produced
-- DEC-108..DEC-117 (accepted, shape SL-012); research/research.md; ISS-007, ISS-008
-- plan revision after critical read + pi review (12ccf5c); plan.md § Notes lists what changed
-- emacs-nox in the quotient forms, approved (525c8e4)
-- PHASE-01 done — research/live-probe.md: rows 2, 3, 5 confirm; rows 1, 4 change `malebolge-mail--query` and mark capture, carried as PHASE-06/EN-3 (5505516)
-- minted: CHR-010 — report the Gnus 31.1 set-mark hook bug upstream (72ff693)
+- DEC-108..DEC-117, DEC-119 (supersedes DEC-111: act log outside the jail-bound plans dir, dismiss as an act record); research/research.md, research/live-probe.md
+- PHASE-02..05 — pure plan functions, plan store + MALEBOLGE_MAIL_PLANS, mail_propose, Emacs reader/renderer/plan mode (bf32125, 3d8e57e, 913a409, 561c975)
+- PHASE-06 — Gnus staging and act capture (e704737); reopened after VH-1 for live-summary reuse and label-last (2d6d9e8)
+- PHASE-09 — act-log directory (cdd05a2)
+- PHASE-07 — cross-repo jail bind (satan 82e57bb, ~ 683ca044), docs (f328445); VH-1 passed (operator, 2026-11-03)
+- minted: ISS-011 — `stringp, nil` error near first open, unreproduced; CHR-010 — report the Gnus set-mark hook bug upstream
+- gate: `just check` and `just ert` green at f328445; `.doctrine` changes committed with or beside each phase
 
 ### Learned
-- mem.fact.malebolge.gnus-set-mark-hook-broken — the hook aborts every mark push; advise gnus-request-set-mark
-- mem.fact.malebolge.gnus-search-raw-imap-query — key:value queries go out as TEXT unless parsed; emit raw IMAP
-- JMAP Email ids are not addressable over IMAP; the RFC 5322 Message-ID is the only identity shared with Gnus (research cross-thread 3)
-- Org buffers visiting no file never process file-local variables (DEC-116 rationale)
+- mem.fact.malebolge.gnus-set-mark-hook-broken — advise gnus-request-set-mark instead of the hook
+- mem.fact.malebolge.gnus-search-raw-imap-query — emit raw IMAP from code
+- mem.fact.malebolge.gnus-mark-positions-fixed-prefix — labels go after the marks
+- mem.fact.emacs.funcall-interactively-error-prefix — that prefix means a compiled command
+- concurrent slices in one main worktree: commit by path (SL-013's 9518f0a swept PHASE-06's uncommitted tests)
 
 ### Open
-- Reconcile: design sec-7 query form and sec-8 hook (PHASE-06/EN-3), sec-5 gnus-search cite, sec-9 docs list; records per design sec-9 (inq-9); plan.md § Notes
+- PHASE-08 — tuning items in § Autonomy log (per-message status in a line, meow motion line, B M on unstaged marks, window after quit, wording, global `gnus-user-format-function-M`)
+- ISS-011 — needs a backtrace (toggle-debug-on-error)
+- Audit candidates: tools.ts size/split; unused `malebolge-mail--plan-file`; PHASE-06 delta spans foreign SL-013 commits (record-delta not run); possibly flaky `malebolge-client-keeps-stdout-and-stderr-apart`
+- Reconcile: design sec-7 query form and sec-8 hook (now advice), sec-4/6/8 layout vs DEC-119, sec-5 gnus-search cite, sec-9 docs list, DEC-110 exposure text; plan.md § Notes
 
 ## Design review (2026-10-30)
 

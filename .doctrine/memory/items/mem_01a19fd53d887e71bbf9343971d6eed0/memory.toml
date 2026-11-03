@@ -1,0 +1,46 @@
+memory_uid = "mem_01a19fd53d887e71bbf9343971d6eed0"
+memory_key = "mem.fact.emacs.funcall-interactively-error-prefix"
+schema_version = 1
+memory_type = "fact"
+status = "active"
+title = "funcall-interactively: error prefix means a compiled command"
+summary = "An error message prefixed 'funcall-interactively:' comes from the body of a byte- or native-compiled command, not from source-loaded code"
+created = "2026-11-03"
+updated = "2026-11-03"
+
+[scope]
+paths = []
+globs = []
+commands = []
+tags = ["emacs", "debugging"]
+workspace = "default"
+repo = "github.com/davidlee/Malebolge"
+repo_id_kind = "remote"
+repo_id_confidence = "high"
+
+[git]
+anchor_kind = "checkout_state"
+commit = ""
+tree = "9ad0369906cd7cd274cb9054c3a83362d5733520"
+ref_name = "refs/heads/main"
+checkout_state_id = "d57e678faa9e02ea5f3cfa412f1fd874a85ccf13564d3a14e527704735a3bc45"
+base_commit = "f3284457f182f85c5d8fbd985163758f82a4551b"
+verified_sha = ""
+normalizer = "forget.checkout.v1"
+
+[review]
+verification_state = "unverified"
+reviewed = ""
+review_by = ""
+
+[trust]
+trust_level = "medium"
+
+[ranking]
+severity = "low"
+weight = 0
+
+[[source]]
+kind = "issue"
+ref = "ISS-011"
+
