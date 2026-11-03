@@ -1,0 +1,43 @@
+memory_uid = "mem_01a19f539b0b7051942029161d435179"
+memory_key = "mem.fact.malebolge.satan-room-cwd-amendment"
+schema_version = 1
+lifespan = "semantic"
+memory_type = "fact"
+status = "active"
+title = "The SATAN half of the room-cwd reconciliation is satan@76ea94f"
+summary = "Malebolge SL-013 amended SATAN DEC-104 and DEC-107 in place at commit 76ea94f; CON-005 was left unchanged, and the malebolge jail cannot see the satan repo unless the flake mounts it."
+created = "2026-11-03"
+updated = "2026-11-03"
+
+[scope]
+paths = [".doctrine/slice/013/notes.md"]
+globs = []
+commands = []
+tags = ["malebolge", "satan", "cwd", "governance", "sl-013"]
+workspace = "default"
+repo = "github.com/davidlee/Malebolge"
+repo_id_kind = "remote"
+repo_id_confidence = "high"
+
+[git]
+anchor_kind = "commit"
+commit = "b5b330fed5fb907e92c52303856c8a8c8c30bd57"
+tree = "05010253f30d5b8defe8e0cc9fc84587dbcdd64a"
+ref_name = "refs/heads/main"
+checkout_state_id = ""
+base_commit = "b5b330fed5fb907e92c52303856c8a8c8c30bd57"
+verified_sha = ""
+normalizer = ""
+
+[review]
+verification_state = "unverified"
+reviewed = ""
+review_by = ""
+
+[trust]
+trust_level = "high"
+
+[ranking]
+severity = "medium"
+weight = 0
+

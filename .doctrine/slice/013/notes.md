@@ -32,7 +32,7 @@ Doctrine records and the config fix are uncommitted. No project gate was run.
 
 ## Harvest
 <!-- single-copy: updated in place each harvest; ids only, never restated content -->
-fresh-as-of: 2026-11-03 · audit (RV-033) · df542d7
+fresh-as-of: 2026-11-03 · reconcile (RV-033) · 95d8f96
 
 ### Produced
 
@@ -46,6 +46,12 @@ fresh-as-of: 2026-11-03 · audit (RV-033) · df542d7
 - audit done — RV-033: conformance pass over all seven phases, 13 terminal
   findings, no blocker, reconciliation brief written; slice moved
   `audit → reconcile`.
+- reconcile done — RV-033's brief landed on both surfaces (`95d8f96`): four
+  over-declared selectors removed and the slice's own entry-kind footprint
+  declared, the SATAN half of the cwd reconciliation recorded as evidence, §
+  PHASE-06's attribution corrected, the vitest artefact untracked. conformance
+  13: undelivered 0, undeclared 23. `just check` re-run at the reconcile tip:
+  same result as the audit's.
 - `src/daemon.ts` — an operator's `mode` reaches the submission's `whenBusy`,
   so a steer is a steer in the durable queue (`4a74109`).
 - `src/attach-invocation.ts` — owns `USAGE`, `HELP` and `helpRequested`; the
@@ -71,6 +77,9 @@ fresh-as-of: 2026-11-03 · audit (RV-033) · df542d7
   recorded an operator steer as a follow-up, with a comment rationalising it.
 - The SL013/1 digest's ERT vectors, recomputed from the TypeScript encoder in
   Node, match byte for byte including multibyte — the encoders agree.
+- `mem.fact.malebolge.satan-room-cwd-amendment` — the peer half of a two-repo
+  reconciliation is a commit in the peer repo; a stale `updated` header there
+  (`DEC-104`) hides nothing if `decided_by` and the commit are read.
 
 ### Open
 
@@ -84,8 +93,6 @@ fresh-as-of: 2026-11-03 · audit (RV-033) · df542d7
   from the constants they describe.
 - VH-1 — the live-daemon Emacs workflow has never been run; the procedure is in
   the phase sheet.
-- reconcile owes three per-slice edits and two registry verbs; RV-033's
-  Reconciliation Brief is the list.
 
 ## Further review after RV-032
 
