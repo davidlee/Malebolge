@@ -222,3 +222,65 @@ as a withdrawn duplicate saying so. Nothing was lost beyond a finding number.
 A note for the next audit: `doctrine review` is one writer per ledger, and the
 lock makes a *concurrent* raise fail — it does not make two raises atomic. Raise
 serially.
+
+## Reconciliation Outcome
+
+Ledger confirmed terminal before writing: `findings: 0 of 14`,
+`done · await=none`, concluded. No REV was needed — no brief item was
+governance/spec truth; the one governance amendment this slice made (DEC-022) was
+already landed and inspectable, and the SATAN peer records were amended in their
+own repository.
+
+### Direct edits applied
+
+- **F-1** → `notes.md`, new § *SATAN half of the cwd reconciliation — the trail*.
+  Records the recovered trail rather than its absence: SATAN DEC-104 and DEC-107
+  amended in place by `76ea94f` (David Lee, 2026-11-01 17:11:33 +1100), what each
+  now says, that DEC-104's `updated` header was left at 2026-10-20, and that
+  CON-005 is unchanged (`updated` 2026-10-19, last commit `ecac297`).
+- **F-3** → `slice-013.toml` (load-bearing) plus its `design.md`
+  `sec-code-impact` mirror. Four over-declared `design-target` selectors removed
+  (`src/conversations.ts`, `test/conversation-context.test.ts`,
+  `test/conversations.test.ts`, `test/daemon-start.test.ts`); the design's test
+  bullet now names only the files the slice changed, and the stored-cwd sentence
+  says the retention needed no edit.
+- **F-4** → same two surfaces. `src/entry-kinds.ts`, `src/threads/task.ts` and
+  `src/wake/task.ts` added as `design-target` selectors; the design gained the
+  entry-kind bullet — the root module, the two peer re-exports, why (`daemon.ts`
+  read `POST_KIND` across SL-027's threads allowlist), and the statement that no
+  selector covers `.doctrine/knowledge/**`, so the `6f561af` DEC-022 amendment is
+  declared rather than missing.
+- **F-5** → `notes.md` § *PHASE-06 closed*. The "other slices' artefacts" summary
+  replaced with the commit-attribution breakdown: this slice's undeclared edits,
+  the `9518f0a` stray stage, the one peer change (`cdd05a2`, SL-012), and the
+  artefacts deliberately outside the selector algebra. § *Disclosed* untouched.
+
+### Repository hygiene
+
+- **F-6** → `.vitest/json/output.json` untracked (`git rm --cached`, content
+  intact on disk) and `.vitest/` added to `.gitignore`; `git check-ignore` now
+  resolves it. `.codex/config.toml` and `test/malebolge-mail-ert.el` stay tracked
+  — their newer content is another writer's, and that recovery is still the
+  operator's.
+
+### No write needed
+
+- **F-7** follow-up → CHR-001 (`doctrine check gate` names a missing recipe).
+- **F-10** follow-up → IMP-008 (HELP's duplicated constants).
+- **F-13** follow-up → IMP-031 (bound the client's tracked submissions).
+- **F-14** tolerated → RSK-005 (q attribution after the room cwd change).
+- **F-8** tolerated → VH-1 unrun: no live Emacs-to-daemon evidence exists, and
+  this jail cannot produce it.
+- **F-9** tolerated → wake and bridge turns are not driven by the room-cwd tests.
+- **F-11** aligned → the steer defect, fixed at `4a74109`.
+- **F-12** aligned → RV-032's staleness is the primed path-set, not design drift.
+- **F-2** withdrawn → duplicate of F-14, produced by the raise race.
+
+### State after the pass
+
+`doctrine slice conformance 13`: undelivered **0** (was 4), undeclared **23**
+(was 26). The residue is exactly what the brief predicted — the `9518f0a` stray
+stage's paths, the peer path, DEC-022 (no knowledge selector), and `notes.md` /
+`research/**`. No `plan.toml` edit: every `EN-`/`EX-`/`VT-` and phase id is cited,
+never changed. Slice lifecycle untouched — `reconcile → done` is `/close`'s
+transition, not this pass's.

@@ -2,6 +2,7 @@
 node_modules/
 spike-results/
 coverage/
+.vitest/
 # quotient forms: links into the nix store, rebuilt by `just quotient-forms`
 /.quotient/
 # >>> doctrine managed — rewritten by `doctrine install`; edit outside this block

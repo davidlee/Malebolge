@@ -1057,9 +1057,21 @@ Three defects no reading of the source found; the host found all three:
 Boundary row: `doctrine slice phase ... completed` auto-binds a `solo` span
 from the phase's start marker to HEAD, which here swept in ISS-010's
 `a3d6a58`/`c68aff9`. Re-recorded deliberately as `d339773..a08cab7`.
-`doctrine slice conformance 13` now exits 0; its 26 undeclared paths are other
-slices' artefacts riding inside *earlier* phase spans plus this slice's own
-`research/` and `notes.md`, which are deliberately not selectors.
+`doctrine slice conformance 13` now exits 0. Its 26 undeclared paths are mostly
+this slice's own footprint, not other slices' work riding earlier spans —
+attributed with `git log -1 -- <path>`:
+
+- this slice's undeclared edits: `src/entry-kinds.ts` and the
+  `src/threads/task.ts` / `src/wake/task.ts` re-exports (`d339773`), DEC-022
+  (`6f561af`);
+- the stray stage at `9518f0a`: `.codex/config.toml`, `.vitest/json/output.json`,
+  backlog IDE-011/IDE-012/ISS-009, `mem_01a1917e…`, `research/**`;
+- one peer slice: `test/malebolge-mail-ert.el`, latest at `cdd05a2` (SL-012
+  PHASE-09);
+- deliberately not selectors: `notes.md` and `research/**`.
+
+Only the peer path is another slice's work. F-3 and F-4's registry work at
+reconcile removes the first group.
 
 ### PHASE-07 landed: the CLI explains itself, and the docs match
 
@@ -1227,3 +1239,35 @@ eslint and tsc clean, vitest 4716 with the documented 8 jail-only failures.
   requirement the daemon half met and the Lisp half did not; filed as IMP-031
   rather than fixed in reconcile, which writes reconciled truth and not client
   code.
+
+### SATAN half of the cwd reconciliation — the trail (RV-033 F-1)
+
+PHASE-01's cwd reconciliation had two halves. The Malebolge half is inspectable
+here: `doctrine show DEC-022` carries the room-only amendment (`6f561af`), and
+DEC-118 records the operator direction.
+
+The SATAN half is one commit, `76ea94f` "docs(sl-013): reconcile room cwd
+decisions" — David Lee <dav@davlee.com>, Sun 2026-11-01 17:11:33 +1100 — amending
+two accepted decisions in place:
+
+- **SATAN DEC-104** (the model is a creation-time default): `choice` now says a
+  client-supplied cwd overrides the *stored default*, and that room-daemon tool
+  environments use configured room home as their effective starting directory —
+  existing conversations included — with host-profile cwd unchanged;
+  `consequences` gained the matching pair, and `decided_by` now records
+  "room-only amendment confirmed in malebolge SL-013 design, 2026-10-31". Its
+  `updated` field still reads 2026-10-20: the amendment's date lives in the
+  commit and in `decided_by`, not in the record header.
+- **SATAN DEC-107** (was "a client-supplied cwd is an opaque string passed to pi
+  unchanged"): retitled "client cwd remains opaque metadata; room tools start at
+  room home", `updated = 2026-11-01`, status still `accepted`,
+  `choice`/`rationale`/`consequences` rewritten to separate room-profile
+  execution from host-profile stored-cwd behaviour.
+
+**SATAN CON-005 is unchanged**: `updated` stays 2026-10-19 and its last commit is
+`ecac297` (2026-10-19), before the amendment. Confinement and RFC-019 D1
+narrowing remain the jail's, and both decisions restate that rather than weaken
+it.
+
+No REV was minted on either side — knowledge records are amended by direct edit,
+and `76ea94f` touches no other record.

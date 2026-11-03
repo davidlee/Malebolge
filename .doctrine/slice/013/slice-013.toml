@@ -63,10 +63,6 @@ selector = "src/conversation-context.ts"
 intent = "design-target"
 
 [[selector]]
-selector = "src/conversations.ts"
-intent = "design-target"
-
-[[selector]]
 selector = "test/attach-invocation.test.ts"
 intent = "design-target"
 
@@ -91,14 +87,6 @@ selector = "test/daemon-env.test.ts"
 intent = "design-target"
 
 [[selector]]
-selector = "test/conversation-context.test.ts"
-intent = "design-target"
-
-[[selector]]
-selector = "test/conversations.test.ts"
-intent = "design-target"
-
-[[selector]]
 selector = "src/cwd.ts"
 intent = "design-target"
 
@@ -119,7 +107,15 @@ selector = "test/daemon-sections.test.ts"
 intent = "design-target"
 
 [[selector]]
-selector = "test/daemon-start.test.ts"
+selector = "src/entry-kinds.ts"
+intent = "design-target"
+
+[[selector]]
+selector = "src/threads/task.ts"
+intent = "design-target"
+
+[[selector]]
+selector = "src/wake/task.ts"
 intent = "design-target"
 
 [[relation]]
