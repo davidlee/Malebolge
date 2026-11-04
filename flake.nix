@@ -50,30 +50,6 @@
       jailLib = agents.lib.${pkgs.stdenv.hostPlatform.system}.mkJailedAgents {};
       inherit (jailLib) combinators;
 
-      # Doctrine bakes `current_exe()` into every file it writes, so the jail
-      # must present it at the host's own path: any other path (the library's
-      # /run/doctrine-bin) makes the recorded binary flip with the side of the
-      # wall the write happened on. `add-path` interpolates raw — PATH is shell
-      # text in the wrapper — so the quoted `$HOME` reaches the runtime shell,
-      # where it can expand; a Nix-side path could not.
-      doctrineDir = "\"$HOME/.local/share/doctrine/bin\"";
-      doctrineOptions = [
-        # A directory, not the file: `cargo install` renames a new binary over
-        # the old inode, and a file bind would pin the deleted one.
-        (combinators.try-ro-bind
-          (combinators.noescape "~/.local/share/doctrine/bin")
-          (combinators.noescape doctrineDir))
-        (combinators.add-path doctrineDir)
-      ];
-
-      # Belongs upstream, in `hostDoctrineOptions` of nix-config's
-      # flakes/agents/jailed-agents.nix — its /run/doctrine-bin destination is
-      # what every consumer inherits. Bind at the host path instead, and find
-      # doctrine through that same path:
-      #   (try-ro-bind (noescape hostDoctrineDir)
-      #     (noescape "\"$HOME/.local/share/doctrine/bin\""))
-      #   (add-path "\"$HOME/.local/share/doctrine/bin\"")
-      # After which `doctrineOptions` here goes away.
       # SL-009 bridge jail (runbook P3). The
       # deployment contract's four clauses (DEC-074) by hand until CHR-007
       # lands in ~/flakes. Host paths resolve in the launching shell.
@@ -104,7 +80,6 @@
             profile = "specDev";
             extraPkgs = shellPkgs pkgs;
             gateway = jailLib.gatewayClient "pi";
-            extraOptions = doctrineOptions;
             inherit workspaceDeps;
           }
           // args);
@@ -117,7 +92,7 @@
         };
         jailed-pi-bridge = mkJail jailLib.makeJailedPi {
           name = "pi-bridge";
-          extraOptions = doctrineOptions ++ bridgeOptions;
+          extraOptions = bridgeOptions;
         };
         jailed-pi-research = mkJail jailLib.makeJailedPi {
           name = "pi-research";
