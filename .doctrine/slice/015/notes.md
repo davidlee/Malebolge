@@ -87,3 +87,9 @@ VH-1: passed by the operator ("pass", 2026-11-05), with the deviation above acce
 ## Audit (2026-11-05)
 
 RV-037 concluded: four findings, none blocking. F-1's design wording goes to reconcile.
+
+## Close (2026-11-05)
+
+Reconcile: one design sentence (RV-037 F-1); no REV. ISS-014 holds the ack lag, at the operator's request. ISS-012 resolved: A and B shipped here, C went into SATAN's prompt, D is IDE-013.
+
+Harvest: DEC-124 and the design already hold the decisions; the quotient limits memory was updated. No new memory: the ack lag lives in ISS-014, and the `[[phase]]` slip was a one-off of this plan.

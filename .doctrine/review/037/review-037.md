@@ -26,3 +26,16 @@ Sources: `doctrine show DEC-124` (the decision), `doctrine show RV-035` (the des
 
 ### Governance/spec (REV)
 - None. DEC-124 does not state the ack timing.
+
+## Reconciliation Outcome
+
+### Direct edits applied
+- design.md sec-1 Unread count: states the observed bound on the over-count (finding F-1). docs/internals.md was corrected during the audit.
+
+### REVs completed
+- None needed.
+
+### Withdrawn / tolerated
+- F-2, F-3, F-4: tolerated; rationale in each disposition.
+
+Reconcile pass complete — handoff to /close.

@@ -46,7 +46,7 @@ The number is the one SATAN saw in `sent #12`. It identifies a message and is no
 
 ### Unread count
 
-`appendOutbox` returns `unread`, the outbox length before its push: every unacked entry, notes included. `bridge_post` returns `sent #<seq>` at zero and `sent #<seq>, <n> earlier unread` otherwise. The tool description says so. A message pi has taken is acked once persisted, so the figure can run high for the short time before the ack lands.
+`appendOutbox` returns `unread`, the outbox length before its push: every unacked entry, notes included. `bridge_post` returns `sent #<seq>` at zero and `sent #<seq>, <n> earlier unread` otherwise. The tool description says so. A message pi has taken is acked once persisted, and a turn that starts a run stays unacked until the model's first reply ends, so the figure errs high and can include the message pi is working on.
 
 ### Reply watch
 
