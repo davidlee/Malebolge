@@ -81,3 +81,5 @@ Stored record (`session.sqlite` entries 8197-8215; pi session jsonl), not the mo
 Finding: a triggering turn's ack waits for the next `message_end` after its entry reaches the branch, in practice the model's first reply. #4's "1 earlier unread" was #3, already in pi's context for 2.5 s. #1 lagged the same way. So the over-count lasts one model reply, not a brief moment; a long reply extends it. Mechanism inferred from the timings and `shell.ts:492`, not probed.
 
 Deviation from VH-1 as written: two messages batched, not three, and no growing count in a real pairing (the count is covered by test).
+
+VH-1: passed by the operator ("pass", 2026-11-05), with the deviation above accepted.
