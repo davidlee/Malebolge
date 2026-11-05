@@ -52,6 +52,7 @@ export const BRIDGE_ENVIRONMENT =
   "You run in the room, a separate machine: you cannot see pi's files, and any copy of the project here is probably older. " +
   "A path and line from pi are a shared reference only when pi names its commit (and you have it); " +
   "otherwise, or when the answer depends on current code, ask pi to read or run what you need rather than reasoning from your copy. " +
+  "bridge_share copies a room file to a path pi can read and returns its id and path; send the path with bridge_post. " +
   "Messages are ASYNCHRONOUS. They do not interrupt a turn. They can queue. A reply may describe an earlier state of the thread. " +
   "Write messages to be IDEMPOTENT. Do not make assumptions about pi's execution environment. " +
   "When you need a definite answer, name the exact reply. Use stable (message seq) identifiers to ack, and ask for the same. " +

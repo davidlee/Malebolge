@@ -16,7 +16,7 @@ fresh-as-of: <yyyy-mm-dd> · <PHASE-NN | stage> · <head-commit>
 
 ## Harvest
 <!-- single-copy: updated in place each harvest; ids only, never restated content -->
-fresh-as-of: 2026-11-05 · PHASE-02 complete, PHASE-03 not started · 2087464
+fresh-as-of: 2026-11-05 · PHASE-03 EX-1..3 met, restart and VH-1 outstanding · ac14d47 + PHASE-03 text commit
 
 ### Produced
 - PHASE-01: `allocateShare`, `checkOpen` (`src/bridge/pairing.ts`); `src/bridge/shared-files.ts`; VT-1, VT-2 tests. EX-1..4 met.
@@ -24,6 +24,8 @@ fresh-as-of: 2026-11-05 · PHASE-02 complete, PHASE-03 not started · 2087464
 - PHASE-01 landed in 288f00d.
 - PHASE-02: `bridgeExtension(filesDir)` with `bridge_share`, `DaemonParts.bridgeFiles`, the start's clear; `test/room-parts-fixture.ts`. EX-1..6 met. ASM-011 validated by probe.
 - minted: IMP-034, DEC-120..123, RV-034; amended DEC-098.
+- PHASE-03: the sentences in `BRIDGE_ENVIRONMENT` and `PI_BRIDGE_ENVIRONMENT`; `docs/internals.md` Shared files paragraph and contract note. Done directly, not through pi: a brief would cost more than two sentences. `just check` green, 4751 tests.
+- pi's sentence sits in `PI_BRIDGE_ENVIRONMENT`, not `PI_POSTURE_TEXT`: it holds for both postures, and DEC-098 puts what crosses there.
 
 ### Learned
 - mem.fact.malebolge.pi-env-read-traps — bounded reads of untrusted paths.
@@ -34,6 +36,7 @@ fresh-as-of: 2026-11-05 · PHASE-02 complete, PHASE-03 not started · 2087464
 - `doctrine slice verify-vt` is not evidence here: it prints `UNATTRIBUTABLE ... keyword present` for PHASE-02 VT-2 while `clearSharedFiles` has 0 matches in `test/daemon-start.test.ts`, and for PHASE-01 although both test files changed (uncommitted). Cause not investigated.
 
 ### Open
+- `BRIDGE_ENVIRONMENT` has three strings without a trailing space ("...assumed state.", "...stop.", "...need it."), not two. Operator's text; unfixed, awaiting the operator.
 - PHASE-03 order: operator agreed on 2026-11-05 to waive EN-2's ordering. Text and docs first, one `malebolge-room` restart after them, then VH-1. EN-2's restart happens, but late.
 - ASM-011's probe ran the daemon on the host, not in the room VM; VH-1 is the first run in the room.
 - Live visibility of `files/` in the real pi jail; proven with `bwrap` only; PHASE-03 VH-1.

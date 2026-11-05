@@ -329,7 +329,8 @@ SATAN never touches the project; the jailed pi does.
   ~/.pi/agent/extensions/malebolge-bridge (ro)  src/bridge/pairing.ts  token hash · posture
    = pi-bridge/   index.ts ──── NDJSON ────────▶                       outbox · budget
                   malebolge-bridge send|tee ──▶ src/bridge/inbound.ts  pi → SATAN
-                                                src/bridge/extension.ts  bridge_post, section
+                                                src/bridge/extension.ts  bridge_post, bridge_share, section
+                                                src/bridge/shared-files.ts  files/ layout
  pi-bridge/wire.ts: frames, parser, caps, socket path rule — imported by both sides
 ```
 
@@ -383,15 +384,30 @@ conversation has been paired the section adds where pi runs
 of SATAN's sight, reachable only through `bridge_post`, then the posture's
 text. Bodies are cut head-and-tail at 32 KiB (`capHeadTail`) on both sides.
 
+**Shared files** (SL-014, DEC-120 to DEC-123). SATAN's `bridge_share {path}`
+copies one room file, byte for byte, to `files/<conversation>/<id>` beside the
+socket (`src/bridge/shared-files.ts`), where the jail's bind of the bridge
+directory shows it to pi. It answers `shared #<id>: <path>`, and pi has nothing
+until SATAN sends that path with `bridge_post`: file bytes cross outside
+`bridge_post`, but messages do not. The id is the pairing's next seq, so ids and
+message seqs share one counter and it continues across a re-pair. A share adds
+nothing to the outbox, and a full outbox does not refuse it. A file above
+16 MiB (`BRIDGE_SHARE_MAX_BYTES`), a missing file and anything but a regular
+file are refused; there is no cap on the total. A failed write leaves no file.
+The daemon empties `files/` at start, before the session resumes, so a shared
+path does not outlive a restart; a clear that fails stops the start. pi's
+environment text tells it to treat a shared file as untrusted data and to read
+no other path there.
+
 **Reach.** The bridge extension is in the room's `interactive` list
 (DEC-100), so a paired conversation is an ordinary interactive conversation:
 threads start, fork, post and wake into and out of it, and `interactive`
 still does not wake `mail`. A pi-started turn (a `bridge_post` from pi, or
 `malebolge-bridge --turn`) opens its own thread origin, kind `bridge`
 (`src/threads/origin.ts`, DEC-105); a note starts no turn and keeps the
-current origin. `bridge_post` is registered in every room interactive
-conversation and refuses (`not a bridged conversation`, `pairing ended`)
-until pi pairs.
+current origin. `bridge_post` and `bridge_share` are registered in every room
+interactive conversation and refuse (`not a bridged conversation`, `pairing
+ended`) until pi pairs.
 
 **Budget** (DEC-070, DEC-078). A pairing admits 10 pi-started turns
 (`BRIDGE_TURN_BUDGET`), spent in its own commit before the submit; a
@@ -468,6 +484,9 @@ it in the pi jail combinator (CHR-007):
 3. This repo's `pi-bridge/` is ro-bound at
    `~/.pi/agent/extensions/malebolge-bridge` in the jail home.
 4. The project mount has a read-only option (`--ro-bind`).
+
+The daemon owns `files/` under the bridge directory, and it does not survive a
+daemon restart. Clause 1's bind already carries it, so the binds do not change.
 
 The jail also needs `node` for `malebolge-bridge` (~/flakes adds `nodejs_24`
 wherever pi runs). The room daemon runs this repo's live tree, so a bridge
