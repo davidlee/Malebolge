@@ -32,3 +32,7 @@ Independent of the fault, a tool call dropped with no error is a poor failure: a
 ## Workaround
 
 Use `deepseek-flash` in the conversation.
+
+## Update 2026-11-05
+
+Operator reports the gateway fixed. After the fix, 3 of 3 terra tool calls have `stopReason: toolUse` and ran. Root cause not recorded here. Still open: a turn holding tool calls and `stopReason: stop` is dropped without an error.
