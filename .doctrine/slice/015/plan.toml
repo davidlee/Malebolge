@@ -18,7 +18,8 @@ collaborators = []
 targets      = []
 dependencies = []
 
-# One [[phase]]
+# One [[phase]] per ordered phase.
+[[phase]]
 id        = "PHASE-01"
 name      = "pi takes a batch in one run"
 objective = "The pi-side half of DEC-124 and RV-035's fixes: flush to the last turn with one positional trigger, FlushPolicy retained, the seq in each header, the reply watch opened only by a triggering delivery, one ack per message, and the sentence in pi's environment."
