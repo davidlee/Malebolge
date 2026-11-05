@@ -5,10 +5,10 @@ id = 10
 slug = "end-a-bridge-pairing-from-the-attach-side-emacs-when-pi-is-gone"
 title = "End a bridge pairing from the attach side (Emacs) when pi is gone"
 kind = "idea"
-status = "open"
-resolution = ""                 # seeded empty so `backlog edit` sets it in place
+status = "resolved"
+resolution = "done"
 created = "2026-10-30"
-updated = "2026-10-30"
+updated = "2026-11-05"
 tags = []
 
 # outbound-only. Cross-kind structural edges (e.g. references with a role
