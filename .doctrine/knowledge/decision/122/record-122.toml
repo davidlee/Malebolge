@@ -12,7 +12,7 @@ tags = []
 
 [facet]                         # every field typed; seeded empty (captured later)
 context = "SL-014: a vanished pi never ends a pairing, so pairing end cannot bound tmpfs."
-choice = "At room start the daemon removes and recreates files/ under the bridge directory. No per-pairing or age cleanup."
+choice = "At room start the daemon removes files/ under the bridge directory; the first share creates it again. No per-pairing or age cleanup."
 alternatives = ["Remove at pairing end: misses a vanished pi", "Age-based sweep: needs a timer"]
 rationale = "The one trigger that does not depend on pi's behaviour."
 consequences = ["Files stay until the next restart; a restart removes files pi has not read, and SATAN shares again"]

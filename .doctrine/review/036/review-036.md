@@ -46,3 +46,19 @@ Standing risks:
 
 ### Governance/spec (REV)
 - DEC-122 (F-3): choice reads "removes and recreates"; it removes, and the first share creates the directory.
+
+## Reconciliation Outcome
+
+### Direct edits applied
+- design.md sec-2: shipped `BRIDGE_ENVIRONMENT` additions (F-1).
+- design.md sec-2: pi's sentence is in `PI_BRIDGE_ENVIRONMENT`; placeholder and CHR-008 inheritance dropped (F-2).
+- design.md sec-3: VH wording, `files/` gone after a restart (F-3).
+
+### Decision amended
+- DEC-122 (F-3): choice corrected with `doctrine knowledge edit`, with a dated note in its body. The brief said REV, but a REV targets ADRs and requirements, not decisions. DEC-098's earlier amendment took this route too. No REV was needed.
+
+### Tolerated
+- F-4: closed in practice. `malebolge-room` restarted 2026-11-05 22:05:22 on 2a93091's source, so the final wording is deployed. It has not been exercised in a live exchange.
+- F-5: rationale in the finding's disposition.
+
+Reconcile pass complete; handoff to /close.
