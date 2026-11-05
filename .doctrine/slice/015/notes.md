@@ -67,3 +67,17 @@ No Anthropic subagent used: negative controls on each behaviour plus the review 
 The read profile cannot run vitest (read-only filesystem blocks vite's temp config).
 
 `src/bridge/extension.ts:66-69` holds the operator's parked prompt line about the unread count, as a comment outside BRIDGE_ENVIRONMENT. Left for the operator (slice non-goal: SATAN's prompt text).
+
+### PHASE-03 run (2026-11-05, 22:56 AEDT; daemon restarted 22:54)
+
+Operator decision: the unread line stays out of SATAN's prompt for now; the tool result should speak for itself.
+
+Stored record (`session.sqlite` entries 8197-8215; pi session jsonl), not the models' accounts:
+
+- pi was idle at #1, so #1 injected alone at 11:56:04.182 and started a run (the unchanged idle path). #2 and #3 buffered, injected 4 ms apart at 11:56:08.652/.656, and one assistant reply followed: a batch of two, one run.
+- Results: `sent #1`, `sent #2, 1 earlier unread`, `sent #3, 1 earlier unread`, `sent #4, 1 earlier unread`. The count did not grow, because #1's ack landed between the second and third posts.
+- pi saw both numbers, acted on the retraction, and sent no reply as #3 asked. The hint then fired, accurately. #4 followed; pi answered it and corrected SATAN's "strictly sequential" reading.
+
+Finding: a triggering turn's ack waits for the next `message_end` after its entry reaches the branch, in practice the model's first reply. #4's "1 earlier unread" was #3, already in pi's context for 2.5 s. #1 lagged the same way. So the over-count lasts one model reply, not a brief moment; a long reply extends it. Mechanism inferred from the timings and `shell.ts:492`, not probed.
+
+Deviation from VH-1 as written: two messages batched, not three, and no growing count in a real pairing (the count is covered by test).
