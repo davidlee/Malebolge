@@ -1,7 +1,7 @@
 id = 15
 slug = "bridge-batch-delivery"
 title = "pi drains queued bridge messages into one run, and bridge_post reports what is unread"
-status = "ready"
+status = "reconcile"
 created = "2026-11-05"
 updated = "2026-11-05"
 tags = []

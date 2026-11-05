@@ -83,3 +83,7 @@ Finding: a triggering turn's ack waits for the next `message_end` after its entr
 Deviation from VH-1 as written: two messages batched, not three, and no growing count in a real pairing (the count is covered by test).
 
 VH-1: passed by the operator ("pass", 2026-11-05), with the deviation above accepted.
+
+## Audit (2026-11-05)
+
+RV-037 concluded: four findings, none blocking. F-1's design wording goes to reconcile.

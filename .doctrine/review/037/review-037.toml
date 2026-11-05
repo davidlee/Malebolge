@@ -1,0 +1,145 @@
+id    = 37
+slug  = "sl-015-reconciliation-audit-batch-delivery-and-unread-count"
+title = "SL-015 reconciliation audit: batch delivery and unread count"
+# no status — a review's status is DERIVED from its findings, so
+# it is never stored (the storage rule forbids derived data in authored files).
+
+[review]
+facet     = "reconciliation"     # scope|design|plan|phase-plan|implementation|code-review|reconciliation
+raiser    = "raiser"
+responder = "responder"
+rounds_base = 0
+contests_base = 0
+concluded = true
+
+[[review.turn]]
+act = "conclude"
+role = "raiser"
+note = "Examined conformance, just check, verify-vt, negative controls, the pi code review, and the stored record of the VH-1 run against design.md and DEC-124. Four findings, none blocking, all verified."
+
+[target]                   # the outbound `reviews` edge: RV-NNN ──reviews──▶ <ref>
+ref   = "SL-015"
+
+[[finding]]
+id = "F-1"
+status = "verified"
+severity = "minor"
+title = "Design says unread runs high for a short time; the over-count lasts about one model reply"
+detail = """
+Expected (design sec-1 Unread count): the figure can run high for the short time before the ack lands.
+Observed (session.sqlite entries 8203-8215; pi session jsonl, 2026-11-05 11:56): #4's result read `1 earlier unread` at 11:56:11.127, and that one was #3, injected at 11:56:08.656. pi's reply ended at 11:56:11.163. #1 lagged the same way: unacked at 05.694 after injection at 04.182.
+Inference, not probed: a triggering turn's entry is not on the branch when its own message_end fires, so reportPersisted (`pi-bridge/shell.ts:492`) first sees it at the next message_end, the model's first reply. A long reply lengthens the over-count, and "unread" can include the message pi is working on.
+"""
+disposition = "design-wrong"
+response = """
+The behaviour is acceptable: the count errs high, never low, so SATAN waits rather than assuming. The wording is wrong. docs/internals.md was corrected in this audit; design sec-1 goes through the reconciliation brief. Shortening the lag would be new work the operator has not asked for; offered as a backlog item.
+"""
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "design-wrong"
+response = """
+The behaviour is acceptable: the count errs high, never low, so SATAN waits rather than assuming. The wording is wrong. docs/internals.md was corrected in this audit; design sec-1 goes through the reconciliation brief. Shortening the lag would be new work the operator has not asked for; offered as a backlog item.
+"""
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+
+[[finding]]
+id = "F-2"
+status = "verified"
+severity = "minor"
+title = "VH-1 expected a batch of three and a growing count; the run showed a batch of two and 1, 1, 1"
+detail = """
+Expected (plan PHASE-03 VH-1): while pi runs, three posts; a growing unread count; all three in the next single run.
+Observed: pi was idle at #1, so #1 took the unchanged idle path and started a run alone. #2 and #3 were injected 4 ms apart into one run. The count read 1, 1, 1 because #1's ack landed between the second and third posts. pi saw the numbers and acted on the retraction.
+"""
+disposition = "tolerated"
+response = """
+Accepted by the operator ("pass", 2026-11-05) with the deviation laid out. The untested question was how pi's model handles a batch, and the run answered it. The count's growth is covered by test/bridge-pairing.test.ts and test/bridge-extension.test.ts.
+"""
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "tolerated"
+response = """
+Accepted by the operator ("pass", 2026-11-05) with the deviation laid out. The untested question was how pi's model handles a batch, and the run answered it. The count's growth is covered by test/bridge-pairing.test.ts and test/bridge-extension.test.ts.
+"""
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+
+[[finding]]
+id = "F-3"
+status = "verified"
+severity = "nit"
+title = "The operator's parked prompt line is a comment outside BRIDGE_ENVIRONMENT"
+detail = """
+Expected: prompt text lives in the constant, or nowhere.
+Observed: `src/bridge/extension.ts:66-69` holds the unread line as a comment, between BRIDGE_ENVIRONMENT and bridgeSectionText. It reaches no model.
+"""
+disposition = "tolerated"
+response = """
+The operator chose to leave the line out for now, and SATAN's prompt text is the operator's by this slice's non-goals. Removing or moving it stays their call.
+"""
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "tolerated"
+response = """
+The operator chose to leave the line out for now, and SATAN's prompt text is the operator's by this slice's non-goals. Removing or moving it stays their call.
+"""
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+
+[[finding]]
+id = "F-4"
+status = "verified"
+severity = "minor"
+title = "Process tooling hid a lost phase, and the audit's gate verb does not exist here"
+detail = """
+Expected: `slice phases` materialises every planned phase; `doctrine check gate` runs the gate.
+Observed: plan.toml's `[[phase]]` header for PHASE-01 was absorbed into a comment, so its keys parsed as top-level and were ignored. `slice phases` reported "Phases up to date", and verify-vt listed only PHASE-02 until the header was restored (20ee093). `doctrine check gate` fails with "justfile does not contain recipe `gate`", as in RV-036 F-5. `just check` stood in and passed.
+"""
+disposition = "tolerated"
+response = """
+Nothing shipped wrong: the header was restored before work began, and just check is the project's gate. The silent parse is a doctrine tool matter, outside this repo.
+"""
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "tolerated"
+response = """
+Nothing shipped wrong: the header was restored before work began, and just check is the project's gate. The silent parse is a doctrine tool matter, outside this repo.
+"""
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+
+# Findings are append-only `[[finding]]` tables, added by `review raise`.
+# Empty here at creation — a fresh review is Active, awaiting the raiser.

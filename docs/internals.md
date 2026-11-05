@@ -391,9 +391,9 @@ next settle; an aborted settle takes the whole buffer as notes, starting
 nothing. Each message carries a header with its seq, e.g.
 `[bridge turn #12 from SATAN — an answer goes back with bridge_post]`.
 `bridge_post` answers `sent #12, 3 earlier unread`: the count of unacked outbox
-entries, notes included, which can run high briefly before an ack lands.
-`FlushPolicy` `one-per-run` keeps the older first-turn cut in
-`pi-bridge/state.ts`, with no operator surface.
+entries, notes included. It errs high: a turn that started a run stays unacked
+until the model's first reply ends. `FlushPolicy` `one-per-run` keeps the older
+first-turn cut in `pi-bridge/state.ts`, with no operator surface.
 
 **Shared files** (SL-014, DEC-120 to DEC-123). SATAN's `bridge_share {path}`
 copies one room file, byte for byte, to `files/<conversation>/<id>` beside the
