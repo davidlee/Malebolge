@@ -117,7 +117,8 @@ describe("clearSharedFiles (SL-014 PHASE-01 VT-2)", () => {
     // LIFO: the restore runs before tempDir's cleanup, which needs the write bit.
     onTestFinished(() => chmod(parent, 0o700));
 
-    await expect(clearSharedFiles(shared)).rejects.toThrow();
+    // The refusal names what it owns, so a failure is never silent (design sec-2).
+    await expect(clearSharedFiles(shared)).rejects.toThrow(/shared/);
     expect((await lstat(shared)).isDirectory()).toBe(true);
   });
 });

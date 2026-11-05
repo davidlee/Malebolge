@@ -5,18 +5,18 @@ id = 11
 slug = "openbinaryreader-refuses-a-fifo-without-blocking-in-the-room-and-on-node"
 title = "openBinaryReader refuses a FIFO without blocking, in the room and on node"
 record_kind = "assumption"
-status = "held"
+status = "validated"
 created = "2026-11-05"
 updated = "2026-11-05"
 tags = []
 
 [facet]                         # every field typed; seeded empty (captured later)
-claim           = ""
-confidence      = ""            # low | medium | high
-basis           = ""            # observation | prior-art | design-inference | external-source | operator-judgement
-validation_plan = ""
-validated_by    = ""
-validated_on    = ""
+claim = "openBinaryReader refuses a FIFO and a symlink to a device at once, without blocking, on NodeExecutionEnv and on RemoteExecutionEnv through the pi-env daemon"
+confidence = "high"
+basis = "observation"
+validation_plan = "Open a FIFO, a symlink to /dev/zero, a directory and a missing path under a timeout, on both envs"
+validated_by = "Claude, by probe on 2026-11-05"
+validated_on = "2026-11-05"
 invalidated_by  = ""
 invalidated_on  = ""
 

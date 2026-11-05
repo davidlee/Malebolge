@@ -4,6 +4,7 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { ConversationId } from "@earendil-works/pi-durable";
+import { messageOf } from "../message-of.ts";
 
 /** The shared files' directory, beside the bridge socket. */
 export const sharedFilesDir = (bridgeSocket: string): string =>
@@ -37,9 +38,14 @@ export async function writeSharedFile(
 
 /**
  * Remove `dir` and everything under it, a regular file at that path included; a
- * `dir` that is absent is fine. A failure raises, because DEC-122's guarantee that
- * the daemon starts with no shared files would otherwise be silently false.
+ * `dir` that is absent is fine. A failure raises, naming the directory, because
+ * DEC-122's guarantee that the daemon starts with no shared files would otherwise
+ * be silently false.
  */
 export async function clearSharedFiles(dir: string): Promise<void> {
-  await rm(dir, { recursive: true, force: true });
+  try {
+    await rm(dir, { recursive: true, force: true });
+  } catch (error) {
+    throw new Error(`cannot clear shared files at ${dir}: ${messageOf(error)}`, { cause: error });
+  }
 }

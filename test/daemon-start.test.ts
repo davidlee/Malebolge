@@ -1,12 +1,13 @@
 import { existsSync, readdirSync, readlinkSync } from "node:fs";
-import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Message, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { Models } from "@earendil-works/pi-ai/models";
 import type { FauxProviderHandle } from "@earendil-works/pi-ai/providers/faux";
-import { defineExtension, defineTask, type Extension, Harness } from "@earendil-works/pi-durable";
+import { defineExtension, defineTask, Harness } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { sharedFilesDir } from "../src/bridge/shared-files.ts";
 import { type Config, type Profile, resolveConfig } from "../src/config.ts";
 import { conversations } from "../src/conversations.ts";
 import { context } from "../src/context.ts";
@@ -15,7 +16,6 @@ import { refOf } from "../src/models.ts";
 import { daemonExtensions } from "../src/daemon-extensions.ts";
 import { type DaemonHandle, startDaemon } from "../src/daemon-start.ts";
 import { acquireInstanceLock, InstanceLocked } from "../src/instance-lock.ts";
-import { mailExtension } from "../src/mail/extension.ts";
 import { registryOf } from "../src/registry.ts";
 import { openSession } from "../src/session.ts";
 import { threadBinding, threadsExtension } from "../src/threads/extension.ts";
@@ -43,8 +43,8 @@ import {
   textOf,
   toolResults,
 } from "./harness-fixture.ts";
-import { fakeMailDeps } from "./mail/mail-fixtures.ts";
 import { catalogOf, FLASH_REF } from "./model-fixture.ts";
+import { roomOnlyParts } from "./room-parts-fixture.ts";
 import {
   heldUntilCutOff,
   IDLE,
@@ -286,16 +286,20 @@ async function roomWorld(wakes: { enabled: boolean }): Promise<World> {
     home: w.cwd,
   };
   w.config.wakes.enabled = wakes.enabled;
+  // A room start serves the bridge, and one without a socket is refused (SL-014).
+  w.config.bridgeSocket = bridgeSocketOf(w);
   w.environment = daemonEnv({ profile: "host", cwd: w.cwd }, (line) => {
     w.log.push(line);
   });
   return w;
 }
 
-/** The mail extension a room registry installs, over a fake source; the host installs none. */
-const mailParts = (profile: Profile): { mail?: Extension } =>
-  profile === "room" ? { mail: mailExtension(fakeMailDeps()) } : {};
+/** The bridge socket a room world serves: in the room's run directory, under its own bridge directory. */
+function bridgeSocketOf(w: World): string {
+  return join(dirname(w.cwd), "run", "satan", "durable", "room", "bridge", "bridge.sock");
+}
 
+/** The mail extension a room registry installs, over a fake source; the host installs none. */
 /** The satan-mcp tools a wake calls, answering as a room user who is away. */
 const wakeTools: FakeTool[] = [
   { name: "activity_read", call: () => ({ text: IDLE }) },
@@ -329,7 +333,7 @@ async function inStore<T>(
           tasks: tasksExtension(wakeBinding().deps),
           threads: threadsExtension(threadBinding().deps),
           bookmarks: bookmarksPart(),
-          ...mailParts(profile),
+          ...roomOnlyParts(profile),
         }),
       ),
       env: nodeEnv,
@@ -448,8 +452,7 @@ async function seededBlockedPost(w: World): Promise<number> {
 describe("startDaemon bridge listener (SL-009 PHASE-05 EX-5)", () => {
   it("a room daemon serves bridge.sock, refusing attach, and removes the socket on stop", async () => {
     const w = await roomWorld({ enabled: false });
-    const path = join(dirname(w.cwd), "run", "satan", "durable", "room", "bridge", "bridge.sock");
-    w.config.bridgeSocket = path;
+    const path = bridgeSocketOf(w);
     const handle = await started(w);
     expect(existsSync(path)).toBe(true);
 
@@ -461,6 +464,58 @@ describe("startDaemon bridge listener (SL-009 PHASE-05 EX-5)", () => {
 
     await handle.stop();
     expect(existsSync(path)).toBe(false);
+  });
+});
+
+describe("startDaemon bridge listener clears files/ (SL-014 PHASE-02 clearSharedFiles)", () => {
+  /** A room world whose bridge directory exists 0o700, the mode `serveBridge`'s start check reads. */
+  async function roomWorldWithBridgeDir(): Promise<World> {
+    const w = await roomWorld({ enabled: false });
+    await mkdir(dirname(bridgeSocketOf(w)), { recursive: true, mode: 0o700 });
+    return w;
+  }
+
+  it("removes a file a previous run shared, and the socket still serves", async () => {
+    const w = await roomWorldWithBridgeDir();
+    const socket = bridgeSocketOf(w);
+    const files = sharedFilesDir(socket);
+    const stale = join(files, "1", "7");
+    await mkdir(dirname(stale), { recursive: true });
+    await writeFile(stale, "from a previous run");
+
+    await started(w);
+    expect(existsSync(stale)).toBe(false);
+    expect(existsSync(files)).toBe(false);
+
+    const client = await lineClient<unknown>(socket, (value) => value);
+    onTestFinished(client.close);
+    client.send({ type: "attach", target: { kind: "root" } });
+    expect(await client.next(() => true)).toMatchObject({ type: "refused" });
+  });
+
+  it("removes a regular file left at the files path", async () => {
+    const w = await roomWorldWithBridgeDir();
+    const files = sharedFilesDir(bridgeSocketOf(w));
+    await writeFile(files, "not a directory");
+
+    await started(w);
+    expect(existsSync(files)).toBe(false);
+  });
+
+  it("stops the start when the clear fails, naming the files directory", async () => {
+    const w = await roomWorldWithBridgeDir();
+    const files = sharedFilesDir(bridgeSocketOf(w));
+    const locked = join(files, "locked");
+    await mkdir(locked, { recursive: true });
+    await writeFile(join(locked, "kept"), "kept");
+    await chmod(locked, 0o500);
+    // LIFO: the restore runs before the temp tree's cleanup, which needs the write bit.
+    onTestFinished(() => chmod(locked, 0o700));
+
+    const starting = start(w);
+    track(starting);
+    await expect(starting).rejects.toThrow(files);
+    expect(existsSync(join(locked, "kept"))).toBe(true);
   });
 });
 
@@ -514,7 +569,7 @@ describe("startDaemon wakes", () => {
           tasks: tasksExtension(wakeBinding().deps),
           threads: threadsExtension(threadBinding().deps),
           bookmarks: bookmarksPart(),
-          ...mailParts("room"),
+          ...roomOnlyParts("room"),
         }),
       ),
       agent: { model: FAUX_MODEL, cwd: w.cwd },

@@ -1,13 +1,25 @@
-// The bridge extension (SL-009 design sec-3, sec-4, sec-6): SATAN's `bridge_post`
-// tool, which appends one turn to the pairing's outbox, and the untagged
-// `bridge` section that tells the model what a bridge body is and which posture
-// the pairing stored. The push to pi is the listener's (src/bridge/listener.ts).
+// The bridge extension (SL-009 design sec-3, sec-4, sec-6; SL-014 design sec-1):
+// SATAN's `bridge_post` tool, which appends one turn to the pairing's outbox, its
+// `bridge_share` tool, which copies one room file where the paired pi can read it,
+// and the untagged `bridge` section that tells the model what a bridge body is and
+// which posture the pairing stored. The push to pi is the listener's
+// (src/bridge/listener.ts).
 
+import { type Context } from "@earendil-works/chord/context";
 import { Type } from "@earendil-works/pi-ai";
-import { defineExtension, defineTool, type Extension, section } from "@earendil-works/pi-durable";
+import {
+  defineExtension,
+  defineTool,
+  type Extension,
+  section,
+  type ToolExecutionResult,
+  type ToolRegistration,
+} from "@earendil-works/pi-durable";
+import { type ExecutionEnv, type FileError } from "@earendil-works/pi-durable/env";
 import type { Posture } from "../../pi-bridge/wire.ts";
 import { refusal } from "../tool-results.ts";
 import {
+  allocateShare,
   appendOutbox,
   BRIDGE_OUTBOX_CAP,
   isBridged,
@@ -15,6 +27,10 @@ import {
   pairingDoc,
   pairingSnapshot,
 } from "./pairing.ts";
+import { writeSharedFile } from "./shared-files.ts";
+
+/** The largest file a share copies: 16 MiB, per file, with no cap on the whole directory (DEC-121). */
+export const BRIDGE_SHARE_MAX_BYTES = 16 * 1024 * 1024;
 
 /** Placeholder posture texts for SATAN, keyed by posture (DEC-040: corpus prose replaces them later). */
 export const BRIDGE_POSTURE_TEXT: Readonly<Record<Posture, string>> = {
@@ -60,6 +76,67 @@ export function bridgeSectionText(doc: Readonly<PairingDoc> | undefined): string
 /** A refusal thrown inside a commit, so the commit writes nothing (a plain conversation stays one). */
 class Refusal extends Error {}
 
+/** A commit's answer: its value, or the refusal a `Refusal` inside it became. */
+type Committed<T> = { ok: true; value: T } | { ok: false; result: ToolExecutionResult };
+
+/** `work`'s value, or the refusal a `Refusal` thrown inside it carries; anything else rethrows. */
+async function committed<T>(work: () => Promise<T>): Promise<Committed<T>> {
+  try {
+    return { ok: true, value: await work() };
+  } catch (error) {
+    if (error instanceof Refusal) {
+      return { ok: false, result: refusal(error.message) };
+    }
+    throw error;
+  }
+}
+
+/** What a room file's read gives: its bytes, or why the share is refused. */
+type RoomFile = { ok: true; bytes: Uint8Array } | { ok: false; reason: string };
+
+/** A `FileError` as a refusal: `aborted` is thrown instead, so the call settles as an abort. */
+function fileRefusal(path: string, error: FileError): { ok: false; reason: string } {
+  if (error.code === "aborted") {
+    throw error;
+  }
+  return { ok: false, reason: `cannot share ${path}: ${error.message}` };
+}
+
+/**
+ * Read `path` byte for byte: open it, check the opened file's own size against the
+ * cap, and read exactly that many bytes, closing the reader in a `finally`.
+ */
+async function readRoomFile(env: ExecutionEnv, path: string, ctx: Context): Promise<RoomFile> {
+  const opened = await env.openBinaryReader(path, undefined, ctx);
+  if (!opened.ok) {
+    return fileRefusal(path, opened.error);
+  }
+  const reader = opened.value;
+  try {
+    const info = await reader.info(ctx);
+    if (!info.ok) {
+      return fileRefusal(path, info.error);
+    }
+    const { size } = info.value;
+    if (size > BRIDGE_SHARE_MAX_BYTES) {
+      return {
+        ok: false,
+        reason: `cannot share ${path}: ${String(size)} bytes is above the ${String(BRIDGE_SHARE_MAX_BYTES)} byte cap`,
+      };
+    }
+    const read = await reader.read(0, size, ctx);
+    if (!read.ok) {
+      return fileRefusal(path, read.error);
+    }
+    if (read.value.byteLength < size) {
+      return { ok: false, reason: `cannot share ${path}: the file shrank while it was read` };
+    }
+    return { ok: true, bytes: read.value };
+  } finally {
+    await reader.close(ctx);
+  }
+}
+
 const postParameters = Type.Object({
   text: Type.String({ description: "The message for the paired pi session" }),
 });
@@ -76,35 +153,89 @@ const bridgePost = defineTool({
   executionMode: "sequential",
   replay: "unsafe",
   execute: async (args, api, ctx) => {
-    let seq: number;
-    try {
-      seq = await api.commit(async (tx) => {
+    const posted = await committed(() =>
+      api.commit(async (tx) => {
         const appended = appendOutbox(await pairingDoc(tx, api.conversationId), "turn", args.text);
         if (!appended.ok) {
           throw new Refusal(appended.reason);
         }
         return appended.seq;
-      }, ctx);
-    } catch (error) {
-      if (error instanceof Refusal) {
-        return refusal(error.message);
-      }
-      throw error;
+      }, ctx),
+    );
+    if (!posted.ok) {
+      return posted.result;
     }
-    return { output: [{ type: "text", text: `sent #${String(seq)}` }] };
+    return { output: [{ type: "text", text: `sent #${String(posted.value)}` }] };
   },
 });
 
-/** The bridge extension: the one tool and the untagged section (a tagged one would add the envelope it distrusts). */
-export const bridgeExtension: Extension = defineExtension({
-  name: "bridge",
-  tools: [bridgePost],
-  sections: [
-    section(
-      "bridge",
-      async ({ read, conversationId }) =>
-        bridgeSectionText(await pairingSnapshot(read, conversationId)),
-      { tag: false },
-    ),
-  ],
+const shareParameters = Type.Object({
+  path: Type.String({ description: "The room path of the file to share with pi" }),
 });
+
+/** SATAN's file out: copy one room file byte for byte where the paired pi can read it. */
+const bridgeShare = (filesDir: string): ToolRegistration =>
+  defineTool({
+    name: "bridge_share",
+    description:
+      "Copy a room file byte for byte to a path the paired pi session can read. " +
+      `A file above ${String(BRIDGE_SHARE_MAX_BYTES)} bytes is refused. ` +
+      "Returns shared #<id>: <path>; pi has nothing until you send the path with bridge_post.",
+    parameters: shareParameters,
+    executionMode: "sequential",
+    replay: "unsafe",
+    execute: async (args, api, ctx) => {
+      if (api.env === undefined) {
+        return refusal("No execution environment is configured");
+      }
+      const file = await readRoomFile(api.env, args.path, ctx);
+      if (!file.ok) {
+        return refusal(file.reason);
+      }
+      const allocated = await committed(() =>
+        api.commit(async (tx) => {
+          const share = allocateShare(await pairingDoc(tx, api.conversationId));
+          if (!share.ok) {
+            throw new Refusal(share.reason);
+          }
+          return share.id;
+        }, ctx),
+      );
+      if (!allocated.ok) {
+        return allocated.result;
+      }
+      const id = allocated.value;
+      let path: string;
+      try {
+        path = await writeSharedFile(filesDir, api.conversationId, id, file.bytes);
+      } catch {
+        return refusal("could not write the shared file; share it again");
+      }
+      return {
+        output: [
+          {
+            type: "text",
+            text: `shared #${String(id)}: ${path}\npi has nothing until you send this path with bridge_post.`,
+          },
+        ],
+      };
+    },
+  });
+
+/**
+ * The bridge extension: both tools and the untagged section (a tagged one would add
+ * the envelope it distrusts). `filesDir` is where `bridge_share` writes.
+ */
+export const bridgeExtension = (filesDir: string): Extension =>
+  defineExtension({
+    name: "bridge",
+    tools: [bridgePost, bridgeShare(filesDir)],
+    sections: [
+      section(
+        "bridge",
+        async ({ read, conversationId }) =>
+          bridgeSectionText(await pairingSnapshot(read, conversationId)),
+        { tag: false },
+      ),
+    ],
+  });

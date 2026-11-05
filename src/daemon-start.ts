@@ -13,6 +13,7 @@ import { bookmarksExtension } from "./bookmarks/extension.ts";
 import { orientationOf } from "./boot-context.ts";
 import { operatorRefill } from "./bridge/inbound.ts";
 import { type BridgeHost, serveBridge } from "./bridge/listener.ts";
+import { clearSharedFiles, sharedFilesDir } from "./bridge/shared-files.ts";
 import type { Config, Profile, ScrewtapePaths } from "./config.ts";
 import { context } from "./context.ts";
 import { type ConversationDefaults, type Conversations, conversations } from "./conversations.ts";
@@ -246,6 +247,9 @@ const daemonRegistry = (
       threads: parts.threads,
       bookmarks: bookmarksPart(config.bookmarkBackups, now),
       ...(mail === undefined ? {} : { mail }),
+      ...(config.bridgeSocket === undefined
+        ? {}
+        : { bridgeFiles: sharedFilesDir(config.bridgeSocket) }),
     }),
   );
 };
@@ -388,6 +392,9 @@ export async function startDaemon(config: Config, deps: StartDeps): Promise<Daem
     // Room only: `config.bridgeSocket` exists on no other profile's Config.
     if (config.bridgeSocket !== undefined) {
       bridge = await serveBridge({ path: config.bridgeSocket, host: bridgeHost.promise });
+      // After serveBridge, which could otherwise create the bridge directory with default
+      // modes; before the session resumes, so no tool runs (DEC-122).
+      await clearSharedFiles(sharedFilesDir(config.bridgeSocket));
     }
     // Before the session resumes, so a turn's SATAN call runs, not `tool_unavailable`.
     await satan.refresh();

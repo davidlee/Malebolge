@@ -51,6 +51,7 @@ import {
   type TestHarness,
 } from "./harness-fixture.ts";
 import { fakeMailDeps } from "./mail/mail-fixtures.ts";
+import { roomOnlyParts } from "./room-parts-fixture.ts";
 
 /** The host profile: section order is the profile's, and the host installs no tasks or threads. */
 const HOST: Pick<DaemonParts, "profile" | "tasks" | "threads" | "bookmarks"> = {
@@ -289,7 +290,7 @@ const partsOf = (profile: DaemonParts["profile"], fixedCwd?: string): DaemonPart
   tasks: defineExtension({ name: "tasks" }),
   threads: defineExtension({ name: "threads" }),
   bookmarks: bookmarksPart(),
-  ...(profile === "room" ? { mail: mailExtension(fakeMailDeps()) } : {}),
+  ...roomOnlyParts(profile),
 });
 
 describe("daemonExtensions tasks", () => {
@@ -307,7 +308,7 @@ describe("daemonExtensions bridge (SL-009)", () => {
     const installed = daemonExtensions(partsOf("room"));
     const bridge = installed.find(({ name }) => name === "bridge");
     expect(bridge).toBeDefined();
-    expect((bridge?.tools ?? []).map(({ name }) => name)).toEqual(["bridge_post"]);
+    expect((bridge?.tools ?? []).map(({ name }) => name)).toEqual(["bridge_post", "bridge_share"]);
     expect((bridge?.sections ?? []).map(({ key }) => key)).toEqual(["bridge"]);
     expect(daemonExtensions(partsOf("host")).map(({ name }) => name)).not.toContain("bridge");
   });
@@ -319,7 +320,7 @@ describe("daemonExtensions bridge (SL-009)", () => {
  * closes the harness it read.
  */
 async function bridgeSectionOf(posture?: Posture): Promise<string> {
-  const test = await openTestHarness([bridgeExtension]);
+  const test = await openTestHarness([bridgeExtension("/unused/files")]);
   await test.root.configure({ extensions: selectionOf(["bridge"]) }, context);
   if (posture !== undefined) {
     await test.harness.commit(async (tx) => {
@@ -359,11 +360,14 @@ describe("BRIDGE_SECTION (VT-3)", () => {
     expect(await bridgeSectionOf()).toBe(BRIDGE_UNTRUSTED);
   });
 
-  it("is one untagged section keyed bridge, and bridge_post its one tool", () => {
-    expect((bridgeExtension.tools ?? []).map(({ name }) => name)).toEqual(["bridge_post"]);
-    expect((bridgeExtension.sections ?? []).map(({ key, tag }) => [key, tag])).toEqual([
-      ["bridge", false],
+  it("is one untagged section keyed bridge, and bridge_post and bridge_share its tools", () => {
+    expect((bridgeExtension("/unused/files").tools ?? []).map(({ name }) => name)).toEqual([
+      "bridge_post",
+      "bridge_share",
     ]);
+    expect(
+      (bridgeExtension("/unused/files").sections ?? []).map(({ key, tag }) => [key, tag]),
+    ).toEqual([["bridge", false]]);
   });
 });
 

@@ -35,6 +35,8 @@ export interface DaemonParts {
   bookmarks: Extension;
   /** The mail extension; absent when the profile does not allow mail. */
   mail?: Extension;
+  /** Where `bridge_share` writes; absent when the profile has no bridge socket. */
+  bridgeFiles?: string;
 }
 
 /** One builder per name this module can construct; a name absent here is a catalogue error. */
@@ -52,13 +54,15 @@ const builders = (parts: DaemonParts): ReadonlyMap<string, () => Extension> => {
     ["threads", (): Extension => parts.threads],
     ["bookmarks", (): Extension => parts.bookmarks],
     ["room-behind", (): Extension => roomBehindExtension],
-    // Built unconditionally: only the room's policy installs it (design sec-6).
-    ["bridge", (): Extension => bridgeExtension],
   ]);
-  // A room start without it is refused by `requireInstalled` rather than left unbuilt.
-  const { mail } = parts;
+  // A catalogue name absent here is refused by `requireInstalled` rather than left unbuilt.
+  const { bridgeFiles, mail } = parts;
   if (mail !== undefined) {
     byName.set("mail", () => mail);
+  }
+  // Built only where there is a bridge directory: only the room's policy installs it (design sec-6).
+  if (bridgeFiles !== undefined) {
+    byName.set("bridge", () => bridgeExtension(bridgeFiles));
   }
   return byName;
 };

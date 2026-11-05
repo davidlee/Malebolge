@@ -11,7 +11,6 @@ import { BRIDGE_UNTRUSTED } from "../src/bridge/extension.ts";
 import type { Profile } from "../src/config.ts";
 import { daemonExtensions } from "../src/daemon-extensions.ts";
 import { isRecord } from "../src/json.ts";
-import { mailExtension } from "../src/mail/extension.ts";
 import { personaFiles } from "../src/persona.ts";
 import { THREADS_SECTION, threadBinding, threadsExtension } from "../src/threads/extension.ts";
 import {
@@ -36,7 +35,7 @@ import {
   type InteractiveSnapshot,
   interactiveSnapshot,
 } from "./interactive-baseline.ts";
-import { fakeMailDeps } from "./mail/mail-fixtures.ts";
+import { roomOnlyParts } from "./room-parts-fixture.ts";
 
 const PROFILES: readonly Profile[] = ["room", "host"];
 
@@ -120,7 +119,7 @@ const daemonExtensionsOf = (profile: Profile): Extension[] =>
     tasks: tasksExtension(wakeBinding().deps),
     threads: threadsExtension(threadBinding().deps),
     bookmarks: bookmarksPart(),
-    ...(profile === "room" ? { mail: mailExtension(fakeMailDeps()) } : {}),
+    ...roomOnlyParts(profile),
   });
 
 /** The interactive extensions as the daemon builds them, out of the room's whole union. */
@@ -214,7 +213,7 @@ describe("toolset catalogue", () => {
           bridge: BRIDGE_UNTRUSTED,
         },
       ],
-      // The wake tools are the baseline's last; the thread tools follow, then bookmarks, then bridge_post.
+      // The wake tools are the baseline's last; the thread tools follow, then bookmarks, then the bridge's.
       tools: [
         ...baseline.tools,
         "thread_post",
@@ -226,6 +225,7 @@ describe("toolset catalogue", () => {
         "bookmarks_tags",
         "bookmarks_folders",
         "bridge_post",
+        "bridge_share",
       ],
     });
 

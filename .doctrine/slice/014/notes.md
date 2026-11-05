@@ -16,22 +16,24 @@ fresh-as-of: <yyyy-mm-dd> · <PHASE-NN | stage> · <head-commit>
 
 ## Harvest
 <!-- single-copy: updated in place each harvest; ids only, never restated content -->
-fresh-as-of: 2026-11-05 · PHASE-01 complete, uncommitted · d7c0dbc
+fresh-as-of: 2026-11-05 · PHASE-02 complete · 288f00d
 
 ### Produced
 - PHASE-01: `allocateShare`, `checkOpen` (`src/bridge/pairing.ts`); `src/bridge/shared-files.ts`; VT-1, VT-2 tests. EX-1..4 met.
 - `src/bridge/extension.ts` formatted (whitespace only; clears the cf35175 `fmt-check` failure).
-- Uncommitted: all of the above, `plan.toml` fix, this file. Records from before PHASE-01 landed in d7c0dbc.
+- PHASE-01 landed in 288f00d.
+- PHASE-02: `bridgeExtension(filesDir)` with `bridge_share`, `DaemonParts.bridgeFiles`, the start's clear; `test/room-parts-fixture.ts`. EX-1..6 met. ASM-011 validated by probe.
 - minted: IMP-034, DEC-120..123, RV-034; amended DEC-098.
 
 ### Learned
 - mem.fact.malebolge.pi-env-read-traps — bounded reads of untrusted paths.
 - `ConversationId` is a branded number, so a path segment built from it cannot hold a separator.
+- Plan PHASE-02 EX-5 names `test/pi-bridge-shell.test.ts`, but its `bridgeExtension` is `pi-bridge/shell.ts`: no change was needed there.
+- Making `bridge` conditional meant every hand-built room `DaemonParts` needs `bridgeFiles`; `roomOnlyParts` now holds that in one place.
 - A symlink to `/dev/full` gives a real ENOSPC during a write, so a failed-write test needs no mock.
 - `doctrine slice verify-vt` is not evidence here: it prints `UNATTRIBUTABLE ... keyword present` for PHASE-02 VT-2 while `clearSharedFiles` has 0 matches in `test/daemon-start.test.ts`, and for PHASE-01 although both test files changed (uncommitted). Cause not investigated.
 
 ### Open
-- ASM-011: `openBinaryReader` on a FIFO; PHASE-02's test settles it.
 - Live visibility of `files/` in the real pi jail; proven with `bwrap` only; PHASE-03 VH-1.
 - SL-015 (design) overlaps `src/bridge/pairing.ts` `appendOutbox`, `src/bridge/extension.ts`, `pi-bridge/posture.ts`, `docs/internals.md`. `appendOutbox` now calls `checkOpen`.
 
@@ -42,6 +44,9 @@ fresh-as-of: 2026-11-05 · PHASE-01 complete, uncommitted · d7c0dbc
 | confinement probe | pi | implement | $0.0008 | root writable; node, just, biome, git, network present; `tsc` only via npx |
 | PHASE-01 tests | pi | implement | $0.0278 | ceiling at 26 requests (limit 25), `final: false`; files complete, red confirmed by orchestrator |
 | PHASE-01 code | pi | implement | $0.0085 | green; orchestrator refactored |
+| PHASE-02 tests | pi | implement | $0.0682 | ceiling at 41 requests, almost all reading; only helpers written |
+| PHASE-02 tests, continued | pi | implement | $0.0477 | finished in 19 requests after "stop exploring"; red confirmed |
+| PHASE-02 code | pi | implement | $0.0343 | ceiling at 26 requests, no answer; code done, fixtures and one lint error left to the orchestrator |
 
 What pi got wrong:
 
@@ -50,4 +55,8 @@ What pi got wrong:
 - Guard named `openForWork`, as an arrow const; now `checkOpen`, a function like `checkToken`.
 - The orchestrator's brief wrongly called `ConversationId` a string; the test run caught it.
 
-Negative controls, each failing the tests as expected: no cleanup after a failed write; clear swallowing errors; `allocateShare` not advancing `nextSeq`.
+- PHASE-02 test run missed the hand-built room parts at `test/daemon-start.test.ts:569` and `test/threads-tools.test.ts`; nothing tested the reader's close. Orchestrator added both.
+
+Brief lesson: pi spends its budget reading. Tell it which lines are enough, and give the edit order up front.
+
+Negative controls, each failing the tests as expected. PHASE-01: no cleanup after a failed write; clear swallowing errors; `allocateShare` not advancing `nextSeq`. PHASE-02: reader never closed; abort turned into a refusal; cap off by one; short read accepted; start skipping the clear.

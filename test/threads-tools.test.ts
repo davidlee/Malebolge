@@ -9,7 +9,6 @@ import { describe, expect, it, vi } from "vitest";
 import { context } from "../src/context.ts";
 import { daemonExtensions } from "../src/daemon-extensions.ts";
 import { isRecord } from "../src/json.ts";
-import { mailExtension } from "../src/mail/extension.ts";
 import {
   FAMILY_CONVERSATION_CAP,
   FAMILY_POST_CAP,
@@ -23,7 +22,7 @@ import { tasksExtension, wakeBinding } from "../src/wake/extension.ts";
 import { bookmarksPart } from "./bookmarks/bookmark-fixtures.ts";
 import { createTaskOwned, systemPromptSections, textOf } from "./harness-fixture.ts";
 import { interactiveSnapshot } from "./interactive-baseline.ts";
-import { fakeMailDeps } from "./mail/mail-fixtures.ts";
+import { roomOnlyParts } from "./room-parts-fixture.ts";
 import {
   answeredChild,
   attemptCall,
@@ -390,7 +389,7 @@ describe("threads is the room's extension (VT-3)", () => {
       tasks: tasksExtension(wakeBinding().deps),
       threads: threadsExtension(threadBinding().deps),
       bookmarks: bookmarksPart(),
-      ...(profile === "room" ? { mail: mailExtension(fakeMailDeps()) } : {}),
+      ...roomOnlyParts(profile),
     });
 
   it("thread tools are not installed on host", async () => {
