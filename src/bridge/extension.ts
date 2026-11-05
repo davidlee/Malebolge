@@ -61,7 +61,7 @@ export const BRIDGE_ENVIRONMENT =
   "Post less. Prefer short, focused, single exchanges which await a reply. Don't send a queue of requests which depend on assumed state. " +
   "Bridge messages are orchestration - design them as such. " +
   "When the work is done, say so once and stop. " +
-  "Use wait to ensure you have the option to continue if you may need it. " +
+  "If you may need to continue, use wake_schedule to come back to this conversation. " +
   "Your replies here do not reach pi; only bridge_post does.";
 //
 // bridge_post tells you how many earlier messages pi has not yet read. If that
