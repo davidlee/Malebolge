@@ -1,0 +1,139 @@
+id    = 36
+slug  = "sl-014-reconciliation-audit-bridge-share"
+title = "SL-014 reconciliation audit: bridge_share"
+# no status — a review's status is DERIVED from its findings, so
+# it is never stored (the storage rule forbids derived data in authored files).
+
+[review]
+facet     = "reconciliation"     # scope|design|plan|phase-plan|implementation|code-review|reconciliation
+raiser    = "raiser"
+responder = "responder"
+rounds_base = 0
+contests_base = 0
+concluded = true
+
+[[review.turn]]
+act = "conclude"
+role = "raiser"
+note = "Examined design sec-1 to sec-3 against the code, tests and docs at 2a93091, slice conformance with all three phase deltas recorded, just check, and the live VH-1 evidence. Five minor findings, all verified: three stale design or decision texts for reconcile, two tolerated. No code defect."
+
+[target]                   # the outbound `reviews` edge: RV-NNN ──reviews──▶ <ref>
+ref   = "SL-014"
+
+[[finding]]
+id = "F-1"
+status = "verified"
+severity = "minor"
+title = "BRIDGE_ENVIRONMENT carries more than design sec-2's one sentence"
+detail = 'Expected: sec-2 says BRIDGE_ENVIRONMENT gains one sentence. Observed: it also gained two IMP-035 sentences (the shared path is not visible in the room; a reply arrives only after the turn ends), three trailing-space fixes, and "Use wait" became a wake_schedule sentence (5f6f00c, 2a93091).'
+disposition = "design-wrong"
+response = "Operator directed these edits on 2026-11-05. Code is right; design sec-2 is stale. Brief entry below."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "design-wrong"
+response = "Operator directed these edits on 2026-11-05. Code is right; design sec-2 is stale. Brief entry below."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+
+[[finding]]
+id = "F-2"
+status = "verified"
+severity = "minor"
+title = "Design sec-2 misplaces pi's sentence and calls it placeholder text CHR-008 replaces"
+detail = "Expected: sec-2 says pi's posture gains the sentence, in a placeholder text CHR-008 will replace, so CHR-008 inherits it. Observed: it is in PI_BRIDGE_ENVIRONMENT (pi-bridge/posture.ts), posture-independent fact text under DEC-098, which CHR-008 authors on top of and does not replace. docs/internals.md says posture.ts is the operator's text; the placeholder is SATAN's BRIDGE_POSTURE_TEXT."
+disposition = "design-wrong"
+response = "Placement follows DEC-098 and holds for both postures. Design sec-2 prose to be corrected, dropping the CHR-008 inheritance. Brief entry below."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "design-wrong"
+response = "Placement follows DEC-098 and holds for both postures. Design sec-2 prose to be corrected, dropping the CHR-008 inheritance. Brief entry below."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+
+[[finding]]
+id = "F-3"
+status = "verified"
+severity = "minor"
+title = "DEC-122 says files/ is removed and recreated; the daemon only removes it"
+detail = "Expected: DEC-122 choice: removes and recreates files/ at room start. Observed: clearSharedFiles removes it; writeSharedFile creates it on the first share. Design sec-1 says removes. VH-1 at 21:59 saw files/ absent after restart, not empty. The behaviour meets the intent: nothing survives a restart."
+disposition = "design-wrong"
+response = "Removal alone gives the guarantee with less code; the first share creates the directory. DEC-122 wording and the VH wording to follow. Brief entry below."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "design-wrong"
+response = "Removal alone gives the guarantee with less code; the first share creates the directory. DEC-122 wording and the VH wording to follow. Brief entry below."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+
+[[finding]]
+id = "F-4"
+status = "verified"
+severity = "minor"
+title = "The final BRIDGE_ENVIRONMENT wording has not run live"
+detail = "VH-1 ran on 1646fe8 and later; its last step on 5f6f00c. 2a93091 changes one sentence and is not in the running daemon until malebolge-room restarts."
+disposition = "tolerated"
+response = "Wording only, with no change to the share path, which VH-1 proved. It goes live on the next restart, which the operator times because it interrupts the room."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "tolerated"
+response = "Wording only, with no change to the share path, which VH-1 proved. It goes live on the next restart, which the operator times because it interrupts the room."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+
+[[finding]]
+id = "F-5"
+status = "verified"
+severity = "minor"
+title = "Phase deltas and the gate verb were not usable as the process expects"
+detail = "PHASE-01 and PHASE-02 had no source-delta rows until this audit, so conformance first reported four delivered files as undelivered; recorded with slice record-delta (288f00d, 2087464; PHASE-03 ce5d680..2a93091, which also holds harvest commits). Undeclared after that: tests and doctrine records only. doctrine check gate fails: no just recipe named gate. just check passed at 2a93091, 4751 tests. EN-2 restart ran after the text, by operator waiver in notes; the plan text is immutable."
+disposition = "tolerated"
+response = "Ranges are now recorded and conformance shows nothing undelivered. Tests and records outside design-target selectors are expected. just check is the project gate. The EN-2 order was the operator's."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "tolerated"
+response = "Ranges are now recorded and conformance shows nothing undelivered. Tests and records outside design-target selectors are expected. just check is the project gate. The EN-2 order was the operator's."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+
+# Findings are append-only `[[finding]]` tables, added by `review raise`.
+# Empty here at creation — a fresh review is Active, awaiting the raiser.
