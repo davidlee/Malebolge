@@ -1,7 +1,7 @@
 id = 14
 slug = "bridge-share"
 title = "SATAN shares a room file with pi through the bridge directory"
-status = "reconcile"
+status = "done"
 created = "2026-11-05"
 updated = "2026-11-05"
 tags = []

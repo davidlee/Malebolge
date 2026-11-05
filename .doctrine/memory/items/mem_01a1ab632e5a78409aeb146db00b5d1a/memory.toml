@@ -1,0 +1,47 @@
+memory_uid = "mem_01a1ab632e5a78409aeb146db00b5d1a"
+memory_key = "mem.pattern.malebolge.diagnose-silent-room-turn"
+schema_version = 1
+lifespan = "procedural"
+memory_type = "pattern"
+status = "active"
+title = "Diagnose a silent room turn from session.sqlite"
+summary = "A silent SATAN turn is diagnosed from the room's session store, not the journal"
+created = "2026-11-05"
+updated = "2026-11-05"
+
+[scope]
+paths = ["src/bridge/"]
+globs = []
+commands = []
+tags = ["bridge", "room", "debugging"]
+workspace = "default"
+repo = "github.com/davidlee/Malebolge"
+repo_id_kind = "remote"
+repo_id_confidence = "high"
+
+[git]
+anchor_kind = "commit"
+commit = "4d954b9502c47f114441d4d5d7f36aac1d963329"
+tree = "455867c1a0b81323dfc5bf9b50fa8f7631a22dd2"
+ref_name = "refs/heads/main"
+checkout_state_id = ""
+base_commit = "4d954b9502c47f114441d4d5d7f36aac1d963329"
+verified_sha = ""
+normalizer = ""
+
+[review]
+verification_state = "unverified"
+reviewed = ""
+review_by = ""
+
+[trust]
+trust_level = "high"
+
+[ranking]
+severity = "none"
+weight = 0
+
+[[source]]
+kind = "slice"
+ref = "SL-014"
+

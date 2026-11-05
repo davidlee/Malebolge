@@ -16,7 +16,7 @@ fresh-as-of: <yyyy-mm-dd> · <PHASE-NN | stage> · <head-commit>
 
 ## Harvest
 <!-- single-copy: updated in place each harvest; ids only, never restated content -->
-fresh-as-of: 2026-11-05 · reconciled, close next · 2a93091
+fresh-as-of: 2026-11-05 · closed · 2a93091
 
 ### Produced
 - PHASE-01: `allocateShare`, `checkOpen` (`src/bridge/pairing.ts`); `src/bridge/shared-files.ts`; VT-1, VT-2 tests. EX-1..4 met.
@@ -28,6 +28,7 @@ fresh-as-of: 2026-11-05 · reconciled, close next · 2a93091
 - pi's sentence sits in `PI_BRIDGE_ENVIRONMENT`, not `PI_POSTURE_TEXT`: it holds for both postures, and DEC-098 puts what crosses there.
 
 ### Learned
+- mem.pattern.malebolge.diagnose-silent-room-turn — reading a silent turn from the session store.
 - mem.fact.malebolge.pi-env-read-traps — bounded reads of untrusted paths.
 - `ConversationId` is a branded number, so a path segment built from it cannot hold a separator.
 - Plan PHASE-02 EX-5 names `test/pi-bridge-shell.test.ts`, but its `bridgeExtension` is `pi-bridge/shell.ts`: no change was needed there.
