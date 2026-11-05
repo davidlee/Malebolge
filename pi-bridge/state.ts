@@ -537,12 +537,25 @@ function buffered(buffer: readonly Delivery[], delivery: Delivery): readonly Del
   return at < 0 ? [...buffer, delivery] : [...buffer.slice(0, at), delivery, ...buffer.slice(at)];
 }
 
-/** sec-7 `agent_settled`: the deliveries to inject — up to the first turn, or all when aborted. */
-function flushOf(paired: Paired, aborted: boolean): readonly Delivery[] {
+/** What a settle flushes: up to the last buffered turn, or up to the first (DEC-124). */
+export type FlushPolicy = "batch" | "one-per-run";
+
+/** The policy pi runs under. It has no operator surface yet. */
+export const FLUSH_POLICY: FlushPolicy = "batch";
+
+const isTurn = (delivery: Delivery): boolean => delivery.kind === "turn";
+
+/** sec-7 `agent_settled`: the deliveries to inject — up to the policy's turn, or all when aborted. */
+export function flushOf(
+  paired: Paired,
+  aborted: boolean,
+  policy: FlushPolicy,
+): readonly Delivery[] {
   if (aborted) {
     return paired.buffer;
   }
-  const turn = paired.buffer.findIndex((delivery) => delivery.kind === "turn");
+  const turn =
+    policy === "batch" ? paired.buffer.findLastIndex(isTurn) : paired.buffer.findIndex(isTurn);
   return turn < 0 ? paired.buffer : paired.buffer.slice(0, turn + 1);
 }
 
@@ -554,8 +567,10 @@ function agentSettled(state: BridgeState, event: EventOf<"agent_settled">): Step
   }
   const paired = phase.paired;
   const conversation = paired.pairing.conversation;
-  const flushed = flushOf(paired, event.aborted);
-  const triggerTurn = (delivery: Delivery): boolean => !event.aborted && delivery.kind === "turn";
+  const flushed = flushOf(paired, event.aborted, FLUSH_POLICY);
+  const last = flushed.at(-1);
+  const triggerTurn = (delivery: Delivery): boolean =>
+    !event.aborted && delivery === last && isTurn(delivery);
   return next(
     state,
     {
@@ -617,9 +632,15 @@ function deliverEvent(state: BridgeState, event: EventOf<"deliver">): Step {
   return injectDelivery(state, phase, delivery);
 }
 
-/** sec-7 `persisted`: the injected key joins the session; a bound conversation is acked. */
+/**
+ * sec-7 `persisted`: the injected key joins the session; a bound conversation is
+ * acked. A key no longer injected was already reported (RV-035 F-3).
+ */
 function persistedEvent(state: BridgeState, event: EventOf<"persisted">): Step {
   const { key } = event;
+  if (!hasKey(state.injected, key)) {
+    return unchanged(state);
+  }
   const change: Partial<BridgeState> = {
     injected: state.injected.filter((held) => !sameKey(held, key)),
     inSession: hasKey(state.inSession, key) ? state.inSession : [...state.inSession, key],

@@ -37,3 +37,17 @@ No further pass is needed: the fixes are one guard and one expression, each with
 Design premises re-grepped after SL-014's PHASE-01 and PHASE-02 landed: every named symbol and file still exists. RV-035 has no routed findings. Three phases; PHASE-01 waits for SL-014 (2 of 3 phases done).
 
 `slice verify-vt` reports PHASE-02's rows UNATTRIBUTABLE before work starts; grep shows the keywords are not yet in those tests. Expected to clear once the phase touches them.
+
+## Execution (2026-11-05)
+
+`plan.toml`'s PHASE-01 had lost its `[[phase]]` header to a comment line, so the phase was silently unparsed and had no sheet (fixed at 20ee093). `slice phases` reported "up to date" throughout.
+
+### PHASE-01
+
+Red tests: pi `implement` (deepseek-flash), 41 requests, $0.07, stopped at its 40-request ceiling during lint cleanup with no final report; the tests themselves were complete. It used a dynamic-import scaffold for the missing exports, replaced by a plain import when the code landed. Its 40 requests went mostly on learning `fakePi` and the fake daemon. perl is absent from the jail; biome does not run there.
+
+Code: orchestrator, 15 lines the design already fixed; a brief would have cost more. `just check` green.
+
+Negative controls, each failing the named tests: persisted guard removed (RV-035 F-3 x2); trigger not positional (5, including VT-1 rows); trigger ignoring abort (RV-035 F-2, RV-021 F-1); watch by kind (RV-035 F-2).
+
+RV-035 F-3 confirmed at site: `dispatch` queues nested events (`shell.ts:191`), so `reportPersisted` sees stale `injected` during a batch's drain.

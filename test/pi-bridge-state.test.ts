@@ -11,6 +11,8 @@ import {
   type BridgeState,
   type Delivery,
   type Effect,
+  FLUSH_POLICY,
+  flushOf,
   type MessageKey,
   type Notice,
   type Paired,
@@ -973,8 +975,8 @@ describe("step(state, event): the sec-7 table (VT-1)", () => {
     });
   });
 
-  describe("agent_settled (VT-2, DEC-090)", () => {
-    it("VT-2: bound | agent_settled (not aborted) -> notes up to the first turn, rest buffered", () => {
+  describe("agent_settled (VT-1, DEC-124): the batch flush", () => {
+    it("VT-1: bound | agent_settled (not aborted) -> the whole batch flushes, only the last turn triggers", () => {
       const note1 = delivery(1, "note");
       const note2 = delivery(2, "note");
       const turn3 = delivery(3, "turn");
@@ -987,13 +989,105 @@ describe("step(state, event): the sec-7 table (VT-1)", () => {
           aborted: false,
         },
       );
-      expect(effects).toEqual([inject(note1, false), inject(note2, false), inject(turn3, true)]);
+      expect(effects).toEqual([
+        inject(note1, false),
+        inject(note2, false),
+        inject(turn3, false),
+        inject(note4, false),
+        inject(turn5, true),
+      ]);
+      expect(next).toEqual(
+        bound({}, { running: true, injected: [keyOf(1), keyOf(2), keyOf(3), keyOf(4), keyOf(5)] }),
+      );
+    });
+
+    it("VT-1: flush row 1: t1 t2 t3 -> all injected, only t3 triggers, nothing left", () => {
+      const turn1 = delivery(1, "turn");
+      const turn2 = delivery(2, "turn");
+      const turn3 = delivery(3, "turn");
+      const { state: next, effects } = step(
+        bound({ buffer: [turn1, turn2, turn3] }, { running: true }),
+        { type: "agent_settled", aborted: false },
+      );
+      expect(effects).toEqual([inject(turn1, false), inject(turn2, false), inject(turn3, true)]);
+      expect(next).toEqual(bound({}, { running: true, injected: [keyOf(1), keyOf(2), keyOf(3)] }));
+    });
+
+    it("VT-1: flush row 2: n1 t1 n2 t2 n3 -> up to t2 injected, only t2 triggers, n3 left buffered", () => {
+      const note1 = delivery(1, "note");
+      const turn2 = delivery(2, "turn");
+      const note3 = delivery(3, "note");
+      const turn4 = delivery(4, "turn");
+      const note5 = delivery(5, "note");
+      const { state: next, effects } = step(
+        bound({ buffer: [note1, turn2, note3, turn4, note5] }, { running: true }),
+        { type: "agent_settled", aborted: false },
+      );
+      expect(effects).toEqual([
+        inject(note1, false),
+        inject(turn2, false),
+        inject(note3, false),
+        inject(turn4, true),
+      ]);
       expect(next).toEqual(
         bound(
-          { buffer: [note4, turn5] },
-          { running: true, injected: [keyOf(1), keyOf(2), keyOf(3)] },
+          { buffer: [note5] },
+          { running: true, injected: [keyOf(1), keyOf(2), keyOf(3), keyOf(4)] },
         ),
       );
+    });
+
+    it("VT-1: flush row 3: n1 n2 -> all injected, none triggers, running clear", () => {
+      const note1 = delivery(1, "note");
+      const note2 = delivery(2, "note");
+      const { state: next, effects } = step(bound({ buffer: [note1, note2] }, { running: true }), {
+        type: "agent_settled",
+        aborted: false,
+      });
+      expect(effects).toEqual([inject(note1, false), inject(note2, false)]);
+      expect(next).toEqual(bound({}, { running: false, injected: [keyOf(1), keyOf(2)] }));
+    });
+
+    it("VT-1: a deliver after a batch settle, before agent_start, buffers and injects nothing", () => {
+      const note1 = delivery(1, "note");
+      const turn2 = delivery(2, "turn");
+      const settled = run(bound({ buffer: [note1, turn2] }, { running: true }), {
+        type: "agent_settled",
+        aborted: false,
+      });
+      expect(settled.state.running).toBe(true);
+
+      const late = delivery(3, "note");
+      const { state: next, effects } = step(settled.state, {
+        type: "deliver",
+        conn: 1,
+        delivery: late,
+        idle: true,
+      });
+      expect(effects).toEqual([]);
+      expect(next).toEqual(
+        bound({ buffer: [late] }, { running: true, injected: [keyOf(1), keyOf(2)] }),
+      );
+    });
+
+    it("VT-1: a trailing note left buffered flushes at the next settle and starts nothing", () => {
+      const note1 = delivery(1, "note");
+      const turn2 = delivery(2, "turn");
+      const note3 = delivery(3, "note");
+      const first = run(bound({ buffer: [note1, turn2, note3] }, { running: true }), {
+        type: "agent_settled",
+        aborted: false,
+      });
+      expect(first.state).toEqual(
+        bound({ buffer: [note3] }, { running: true, injected: [keyOf(1), keyOf(2)] }),
+      );
+
+      const { state: next, effects } = step(first.state, {
+        type: "agent_settled",
+        aborted: false,
+      });
+      expect(effects).toEqual([inject(note3, false)]);
+      expect(next).toEqual(bound({}, { running: false, injected: [keyOf(1), keyOf(2), keyOf(3)] }));
     });
 
     it("VT-2: bound | agent_settled (aborted) -> the whole buffer as notes", () => {
@@ -1140,6 +1234,18 @@ describe("step(state, event): the sec-7 table (VT-1)", () => {
       const silent = step(bound({}, { injected: [other] }), { type: "persisted", key: other });
       expect(silent.effects).toEqual([]);
       expect(silent.state).toEqual(bound({}, { inSession: [other] }));
+    });
+
+    it("RV-035 F-3: a repeated persisted for a key no longer injected sends no ack and changes nothing", () => {
+      const key = keyOf(11);
+      const first = step(bound({}, { injected: [key] }), { type: "persisted", key });
+      // The first report is the ack that matters: the key was injected, so it counts.
+      expect(first.effects).toEqual([send(1, { type: "ack", seq: 11 })]);
+      expect(first.state).toEqual(bound({}, { inSession: [key] }));
+
+      const again = step(first.state, { type: "persisted", key });
+      expect(again.effects).toEqual([]);
+      expect(again.state).toEqual(first.state);
     });
 
     it("unpaired | persisted -> inSession, no ack", () => {
@@ -1358,6 +1464,46 @@ describe("step(state, event): the sec-7 table (VT-1)", () => {
       expect(acks).toEqual([send(1, { type: "ack", seq: 5 }), send(2, { type: "ack", seq: 5 })]);
     });
 
+    it("F-10: a flushed batch that was only partly persisted re-acks the two and injects the third once", () => {
+      const turn1 = delivery(1, "turn");
+      const turn2 = delivery(2, "turn");
+      const turn3 = delivery(3, "turn");
+      const { state: next, effects } = run(
+        bound({ buffer: [turn1, turn2, turn3] }, { running: true }),
+        { type: "agent_settled", aborted: false },
+        { type: "persisted", key: keyOf(1) },
+        { type: "persisted", key: keyOf(2) },
+        { type: "session_shutdown" },
+        {
+          type: "session_start",
+          session: PAIRING.session,
+          project: "proj",
+          latest: { kind: "pairing", ...PAIRING },
+          messages: [keyOf(1), keyOf(2)],
+        },
+        { type: "frame", conn: 2, frame: { type: "paired", conversation: PAIRING.conversation } },
+        { type: "deliver", conn: 2, delivery: turn1, idle: true },
+        { type: "deliver", conn: 2, delivery: turn2, idle: true },
+        { type: "deliver", conn: 2, delivery: turn3, idle: true },
+      );
+      expect(effects.filter((effect) => effect.type === "inject")).toEqual([
+        inject(turn1, false),
+        inject(turn2, false),
+        inject(turn3, true),
+        inject(turn3, true),
+      ]);
+      const acks = effects.filter(
+        (effect) => effect.type === "send" && effect.frame.type === "ack",
+      );
+      expect(acks).toEqual([
+        send(1, { type: "ack", seq: 1 }),
+        send(1, { type: "ack", seq: 2 }),
+        send(2, { type: "ack", seq: 1 }),
+        send(2, { type: "ack", seq: 2 }),
+      ]);
+      expect(next.phase.name).toBe("bound");
+    });
+
     it("F-13: after end and re-pair the old pending id is not resent", () => {
       const { effects } = run(
         boundEnding({}, { pending: [pendingPost("call-1")] }),
@@ -1421,5 +1567,52 @@ describe("step(state, event): the sec-7 table (VT-1)", () => {
       ).not.toThrow();
       expect(start).toEqual(copy);
     });
+  });
+});
+
+// --- SL-015 PHASE-01 VT-1: what a settle flushes (design sec-1 Flush) --------
+
+describe("flushOf (VT-1, DEC-124)", () => {
+  const note1 = delivery(1, "note");
+  const turn2 = delivery(2, "turn");
+  const note3 = delivery(3, "note");
+  const turn4 = delivery(4, "turn");
+
+  it('VT-1: flushOf under "one-per-run" cuts after the first turn', () => {
+    expect(flushOf(paired({ buffer: [note1, turn2, note3, turn4] }), false, "one-per-run")).toEqual(
+      [note1, turn2],
+    );
+  });
+
+  it('VT-1: flushOf under "batch" cuts after the last turn', () => {
+    expect(flushOf(paired({ buffer: [note1, turn2, note3, turn4] }), false, "batch")).toEqual([
+      note1,
+      turn2,
+      note3,
+      turn4,
+    ]);
+    // The trailing note after the only turn waits for the next settle.
+    expect(flushOf(paired({ buffer: [note1, turn2, note3] }), false, "batch")).toEqual([
+      note1,
+      turn2,
+    ]);
+  });
+
+  it("VT-1: flushOf takes the whole buffer when the settle was aborted, under either policy", () => {
+    const whole = [note1, turn2, note3, turn4];
+    for (const policy of ["batch", "one-per-run"] as const) {
+      expect(flushOf(paired({ buffer: whole }), true, policy)).toEqual(whole);
+    }
+  });
+
+  it("VT-1: flushOf flushes a buffer with no turn whole, under either policy", () => {
+    const notes = [delivery(1, "note"), delivery(2, "note")];
+    for (const policy of ["batch", "one-per-run"] as const) {
+      expect(flushOf(paired({ buffer: notes }), false, policy)).toEqual(notes);
+    }
+  });
+
+  it('VT-1: FLUSH_POLICY is "batch"', () => {
+    expect(FLUSH_POLICY).toBe("batch");
   });
 });

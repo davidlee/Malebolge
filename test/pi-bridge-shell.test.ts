@@ -57,9 +57,11 @@ const CONVERSATION = "7";
 const TOKEN = "tok-7-secret";
 const PROJECT = "proj";
 
-/** The header a bridge delivery reaches pi with (ISS-010): the kind, rendered. */
-const TURN_HEAD = "[bridge turn from SATAN — an answer goes back with bridge_post]\n\n";
-const NOTE_HEAD = "[bridge note from SATAN — no answer expected]\n\n";
+/** The header a bridge delivery reaches pi with (ISS-010, DEC-124): the kind and its `seq`, rendered. */
+const TURN_HEAD = (seq: number): string =>
+  `[bridge turn #${String(seq)} from SATAN — an answer goes back with bridge_post]\n\n`;
+const NOTE_HEAD = (seq: number): string =>
+  `[bridge note #${String(seq)} from SATAN — no answer expected]\n\n`;
 
 /** The shell's retry backoff (contract): `min(1000 * 2 ** (attempt - 1), 30_000)`. */
 const retryDelayMs = (attempt: number): number => Math.min(1_000 * 2 ** (attempt - 1), 30_000);
@@ -754,7 +756,7 @@ describe("delivery on the fake daemon", () => {
     await waitUntil(() => fake.messages.length === 1, "the injected note");
     const sent = only(fake.messages);
     expect(sent.message.customType).toBe(BRIDGE_CUSTOM_TYPE);
-    expect(sent.message.content).toBe(`${NOTE_HEAD}a note`);
+    expect(sent.message.content).toBe(`${NOTE_HEAD(1)}a note`);
     expect(sent.message.display).toBe(true);
     expect(sent.message.details).toEqual({ pairing: CONVERSATION, seq: 1, kind: "note" });
     expect(sent.options.triggerTurn).toBe(false);
@@ -812,7 +814,7 @@ describe("delivery on the fake daemon", () => {
     await fake.fire("agent_settled", { type: "agent_settled", aborted: false });
     await waitUntil(() => fake.messages.length === 1, "the flushed note");
     const sent = only(fake.messages);
-    expect(sent.message.content).toBe(`${NOTE_HEAD}buffered`);
+    expect(sent.message.content).toBe(`${NOTE_HEAD(3)}buffered`);
     expect(sent.options.triggerTurn).toBe(false);
     expect(await conn.nextLine()).toEqual({ type: "ack", seq: 3 });
   });
@@ -934,6 +936,119 @@ describe("ISS-010: a bridge turn that settles unanswered is named to pi", () => 
   });
 });
 
+// --- DEC-124: a batch, its headers and its acks ------------------------------
+
+/** The ack frames the daemon received, in order. */
+const acksOf = (conn: FakeConn): readonly unknown[] =>
+  conn.lines().filter((line) => isRecord(line) && line["type"] === "ack");
+
+/** A delivery as the daemon sends it, for a test that buffers several. */
+interface Sent {
+  readonly seq: number;
+  readonly kind: "note" | "turn";
+  readonly text: string;
+}
+
+/**
+ * Deliver while pi is busy, so the shell buffers each one for the next settle,
+ * then a frame the shell must report: when its notice lands, the deliveries have
+ * been handled. pi is left running, as a batch's settle finds it.
+ */
+async function buffered(
+  fake: FakePi,
+  conn: FakeConn,
+  ...deliveries: readonly Sent[]
+): Promise<void> {
+  fake.setIdle(false);
+  for (const delivery of deliveries) {
+    conn.reply({ type: "deliver", ...delivery });
+  }
+  conn.reply({ type: "refused", reason: "sync marker" });
+  await waitUntil(
+    () => fake.notices.some((raised) => raised.text.includes("sync marker")),
+    "the sync marker notice",
+  );
+  expect(fake.messages).toHaveLength(0);
+}
+
+describe("DEC-124: pi takes a batch in one run", () => {
+  it("VT-2: both headers carry the seq the daemon sent, and a seq is not a position", async () => {
+    const daemon = await fakeDaemon();
+    const fake = await piWith(daemon.path);
+    const conn = await pairWith(fake, daemon);
+    fake.setIdle(true);
+
+    // Non-consecutive on purpose: the number identifies the message (DEC-106).
+    conn.reply({ type: "deliver", seq: 7, kind: "note", text: "a note" });
+    conn.reply({ type: "deliver", seq: 12, kind: "turn", text: "a turn" });
+    await waitUntil(() => fake.messages.length === 2, "the two deliveries");
+    expect(fake.messages.map((sent) => sent.message.content)).toEqual([
+      `${NOTE_HEAD(7)}a note`,
+      `${TURN_HEAD(12)}a turn`,
+    ]);
+  });
+
+  it("RV-035 F-2: a turn flushed after an abort raises no hint at the next settle", async () => {
+    const daemon = await fakeDaemon();
+    const fake = await piWith(daemon.path);
+    const conn = await pairWith(fake, daemon);
+    await buffered(fake, conn, { seq: 1, kind: "turn", text: "the question" });
+
+    await settle(fake, true);
+    await waitUntil(() => fake.messages.length === 1, "the flushed turn");
+    // Aborted: the turn reaches pi as a note, so nothing is owed for it.
+    expect(only(fake.messages).options.triggerTurn).toBe(false);
+
+    await settle(fake);
+    expect(hintOf(fake)).toBeUndefined();
+  });
+
+  it("VT-2: a batch's triggering turn still owes an answer, so an unanswered one is named", async () => {
+    const daemon = await fakeDaemon();
+    const fake = await piWith(daemon.path);
+    const conn = await pairWith(fake, daemon);
+    await buffered(
+      fake,
+      conn,
+      { seq: 1, kind: "turn", text: "first" },
+      { seq: 2, kind: "turn", text: "second" },
+    );
+
+    await settle(fake);
+    // One run takes both, and only the last of them starts it.
+    expect(fake.messages.map((sent) => sent.options.triggerTurn)).toEqual([false, true]);
+
+    await settle(fake);
+    expect(hintOf(fake)).toBeDefined();
+    expect(hintOf(fake)?.options.triggerTurn).toBe(false);
+  });
+
+  it("RV-035 F-3: a batch sends one ack per message", async () => {
+    const daemon = await fakeDaemon();
+    const fake = await piWith(daemon.path);
+    const conn = await pairWith(fake, daemon);
+    await buffered(
+      fake,
+      conn,
+      { seq: 1, kind: "turn", text: "first" },
+      { seq: 2, kind: "turn", text: "second" },
+      { seq: 3, kind: "turn", text: "third" },
+    );
+
+    await settle(fake);
+    // The fake pi holds a triggering message off the branch until a run drains it,
+    // so the last delivery's entry, and its ack, wait for runTurn.
+    await fake.runTurn();
+    await vi.waitFor(() => {
+      expect(acksOf(conn)).toEqual([
+        { type: "ack", seq: 1 },
+        { type: "ack", seq: 2 },
+        { type: "ack", seq: 3 },
+      ]);
+    }, WAIT);
+  });
+});
+
 // --- VT-5: end to end over the real listener ---------------------------------
 
 /** The world's bridge, with the extension's fake pi loaded and started. */
@@ -1017,14 +1132,14 @@ describe("end to end over the real listener (VT-5)", () => {
       expect(fake.messages).toHaveLength(2);
     }, WAIT);
     expect(fake.messages[0]?.options.triggerTurn).toBe(false);
-    expect(fake.messages[0]?.message.content).toBe(`${NOTE_HEAD}satan's note`);
+    expect(fake.messages[0]?.message.content).toBe(`${NOTE_HEAD(noteSeq)}satan's note`);
     expect(fake.messages[0]?.message.details).toEqual({
       pairing: conversation,
       seq: noteSeq,
       kind: "note",
     });
     expect(fake.messages[1]?.options.triggerTurn).toBe(true);
-    expect(fake.messages[1]?.message.content).toBe(`${TURN_HEAD}satan's turn`);
+    expect(fake.messages[1]?.message.content).toBe(`${TURN_HEAD(turnSeq)}satan's turn`);
 
     // The note is acked at once; the turn's ack waits for the turn it starts.
     await vi.waitFor(async () => {

@@ -59,16 +59,18 @@ export const BRIDGE_HINT_TYPE = "malebolge-bridge-hint";
 export const BRIDGE_STATUS_KEY = "malebolge-bridge";
 
 /**
- * The header a delivery reaches pi with (ISS-010). The payload carries the kind
+ * The tail of the header a delivery reaches pi with (ISS-010). The payload carries the kind
  * for the protocol's sake; pi reads content, so the kind is rendered too. A
  * turn asks a question, a note does not (DEC-069), and that is the whole of it.
  */
-const TURN_HEADER = "[bridge turn from SATAN — an answer goes back with bridge_post]";
-const NOTE_HEADER = "[bridge note from SATAN — no answer expected]";
+const REPLY_EXPECTED: Record<Delivery["kind"], string> = {
+  turn: "an answer goes back with bridge_post",
+  note: "no answer expected",
+};
 
-/** What pi reads for `delivery`: the kind's header, a blank line, SATAN's text. */
-const contentOf = (delivery: Delivery): string =>
-  `${delivery.kind === "turn" ? TURN_HEADER : NOTE_HEADER}\n\n${delivery.text}`;
+/** What pi reads for a delivery: a header with its kind and seq, a blank line, SATAN's text. */
+const contentOf = ({ kind, seq, text }: Delivery): string =>
+  `[bridge ${kind} #${String(seq)} from SATAN — ${REPLY_EXPECTED[kind]}]\n\n${text}`;
 
 /** The conversation variable the spawn hook sets (ASM-008). */
 const CONVERSATION_VAR = "MALEBOLGE_BRIDGE_CONVERSATION";
@@ -360,7 +362,7 @@ function completeEffect(shell: Shell, effect: EffectOf<"complete">): void {
 /** sec-7 `inject`: send the message to pi, then report what the branch now holds. */
 function injectEffect(shell: Shell, effect: EffectOf<"inject">): void {
   const { pairing, delivery, triggerTurn } = effect;
-  shell.reply = owing(delivery.kind);
+  shell.reply = triggerTurn ? owing(delivery.kind) : NOTHING_OWED;
   shell.pi.sendMessage(
     {
       customType: BRIDGE_CUSTOM_TYPE,
