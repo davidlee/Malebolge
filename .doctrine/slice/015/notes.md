@@ -51,3 +51,19 @@ Code: orchestrator, 15 lines the design already fixed; a brief would have cost m
 Negative controls, each failing the named tests: persisted guard removed (RV-035 F-3 x2); trigger not positional (5, including VT-1 rows); trigger ignoring abort (RV-035 F-2, RV-021 F-1); watch by kind (RV-035 F-2).
 
 RV-035 F-3 confirmed at site: `dispatch` queues nested events (`shell.ts:191`), so `reportPersisted` sees stale `injected` during a batch's drain.
+
+### PHASE-02
+
+Red tests and the docs paragraph: pi `implement`, 22 requests, $0.02, clean report; a tight brief naming the helpers avoided PHASE-01's overrun. Code: orchestrator, 8 lines. `just check` green, 4770 tests; `verify-vt` passes all four rows.
+
+### Code review (pi `review`, 32 requests, $0.08)
+
+Stopped at its 30-request ceiling; one continuation ("answer now") drew the report. No functional defect in the state machine, shell or pairing. Two low findings, both valid and fixed: `bridge_post`'s description still said a post starts a turn, and said "yet to take" where the count is unacknowledged.
+
+Not traced by the reviewer: pi's real persistence timing for `triggerTurn:false` during a settle (VH-1 covers it: acks in a real pairing), and a re-pair resetting the outbox while pi holds a buffer (existing behaviour, unchanged here, checked by RV-035).
+
+No Anthropic subagent used: negative controls on each behaviour plus the review covered the critical section.
+
+The read profile cannot run vitest (read-only filesystem blocks vite's temp config).
+
+`src/bridge/extension.ts:66-69` holds the operator's parked prompt line about the unread count, as a comment outside BRIDGE_ENVIRONMENT. Left for the operator (slice non-goal: SATAN's prompt text).

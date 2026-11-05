@@ -152,10 +152,10 @@ const sentText = ({ seq, unread }: { seq: number; unread: number }): string =>
 const bridgePost = defineTool({
   name: "bridge_post",
   description:
-    "Send an asynchronous message to the paired pi session; it starts a turn there. " +
+    "Send an asynchronous message to the paired pi session; pi takes it in its next run. " +
     "It works only once pi has paired with this conversation. " +
     `Refused when the pairing ended or pi has ${String(BRIDGE_OUTBOX_CAP)} unread messages. ` +
-    "Returns sent #<seq>, with <n> earlier unread when pi has yet to take n earlier messages.",
+    "Returns sent #<seq>, with <n> earlier unread when n earlier messages are not yet acknowledged.",
   parameters: postParameters,
   executionMode: "sequential",
   replay: "unsafe",
