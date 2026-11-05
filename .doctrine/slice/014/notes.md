@@ -16,7 +16,7 @@ fresh-as-of: <yyyy-mm-dd> · <PHASE-NN | stage> · <head-commit>
 
 ## Harvest
 <!-- single-copy: updated in place each harvest; ids only, never restated content -->
-fresh-as-of: 2026-11-05 · PHASE-03 EX-1..3 met, restart and VH-1 outstanding · ac14d47 + PHASE-03 text commit
+fresh-as-of: 2026-11-05 · PHASE-03 EX-1..3 met, restarted, VH-1 outstanding · 1646fe8
 
 ### Produced
 - PHASE-01: `allocateShare`, `checkOpen` (`src/bridge/pairing.ts`); `src/bridge/shared-files.ts`; VT-1, VT-2 tests. EX-1..4 met.
@@ -38,6 +38,7 @@ fresh-as-of: 2026-11-05 · PHASE-03 EX-1..3 met, restart and VH-1 outstanding ·
 ### Open
 - `BRIDGE_ENVIRONMENT` has three strings without a trailing space ("...assumed state.", "...stop.", "...need it."), not two. Operator's text; unfixed, awaiting the operator.
 - PHASE-03 order: operator agreed on 2026-11-05 to waive EN-2's ordering. Text and docs first, one `malebolge-room` restart after them, then VH-1. EN-2's restart happens, but late.
+- `malebolge-room` restarted 2026-11-05 19:33:56 on 1646fe8, operator's go; bridge socket re-created. VH-1 outstanding. Its log's socat `bind 127.0.0.1:4000: Address already in use` is not new: 14 of 28 starts in 7 days, including 16:17 today, and another socat holds the port.
 - ASM-011's probe ran the daemon on the host, not in the room VM; VH-1 is the first run in the room.
 - Live visibility of `files/` in the real pi jail; proven with `bwrap` only; PHASE-03 VH-1.
 - SL-015 (design) overlaps `src/bridge/pairing.ts` `appendOutbox`, `src/bridge/extension.ts`, `pi-bridge/posture.ts`, `docs/internals.md`. `appendOutbox` now calls `checkOpen`.
