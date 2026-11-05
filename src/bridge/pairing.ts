@@ -162,23 +162,27 @@ function checkOpen(doc: PairingDoc): Check {
   return { ok: true };
 }
 
-/** Append one message to the outbox, capped head-and-tail; its seq, or the refusal. */
+/**
+ * Append one message to the outbox, capped head-and-tail: its seq and how many
+ * unacked messages precede it (DEC-124), or the refusal.
+ */
 export function appendOutbox(
   doc: PairingDoc,
   kind: MessageKind,
   text: string,
-): { ok: true; seq: number } | { ok: false; reason: string } {
+): { ok: true; seq: number; unread: number } | { ok: false; reason: string } {
   const open = checkOpen(doc);
   if (!open.ok) {
     return open;
   }
-  if (doc.outbox.length >= BRIDGE_OUTBOX_CAP) {
+  const unread = doc.outbox.length;
+  if (unread >= BRIDGE_OUTBOX_CAP) {
     return { ok: false, reason: "outbox full, pi is not draining" };
   }
   const seq = doc.nextSeq;
   doc.outbox.push({ seq, kind, text: capHeadTail(text, BRIDGE_BODY_MAX_BYTES) });
   doc.nextSeq = seq + 1;
-  return { ok: true, seq };
+  return { ok: true, seq, unread };
 }
 
 /**

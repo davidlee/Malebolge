@@ -372,9 +372,9 @@ and leaves the daemon's pairing as it is.
 **Messages.** SATAN's `bridge_post {text}` appends a turn to the pairing's
 outbox (at most 32 unread: `outbox full, pi is not draining`); the listener
 delivers it and pi acknowledges each entry once it is in pi's session. pi
-takes a delivery only while idle (DEC-090), and a turn starts a pi turn. pi →
-SATAN is pi's own `bridge_post {text}` tool (a turn) or `malebolge-bridge` (a
-note unless `--turn`). The daemon frames each as
+takes a delivery only while idle (DEC-090), and only the last turn of a flush
+starts a pi turn. pi → SATAN is pi's own `bridge_post {text}` tool (a turn) or
+`malebolge-bridge` (a note unless `--turn`). The daemon frames each as
 `<bridge from="pi" project="…" kind="…">…</bridge>`. The `bridge` section
 renders the untrusted-data text in every room interactive conversation,
 paired or not, so a body in its history stays framed as data, never an
@@ -383,6 +383,17 @@ conversation has been paired the section adds where pi runs
 (`BRIDGE_ENVIRONMENT`, DEC-098): on the host, in the project's checkout, out
 of SATAN's sight, reachable only through `bridge_post`, then the posture's
 text. Bodies are cut head-and-tail at 32 KiB (`capHeadTail`) on both sides.
+
+**Delivery** (DEC-124). While pi runs, its extension buffers deliveries; at
+the settle it takes every buffered message up to the last turn, each injected
+separately, and only that last turn starts a run. Trailing notes wait for the
+next settle; an aborted settle takes the whole buffer as notes, starting
+nothing. Each message carries a header with its seq, e.g.
+`[bridge turn #12 from SATAN — an answer goes back with bridge_post]`.
+`bridge_post` answers `sent #12, 3 earlier unread`: the count of unacked outbox
+entries, notes included, which can run high briefly before an ack lands.
+`FlushPolicy` `one-per-run` keeps the older first-turn cut in
+`pi-bridge/state.ts`, with no operator surface.
 
 **Shared files** (SL-014, DEC-120 to DEC-123). SATAN's `bridge_share {path}`
 copies one room file, byte for byte, to `files/<conversation>/<id>` beside the

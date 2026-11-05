@@ -144,6 +144,10 @@ const postParameters = Type.Object({
   text: Type.String({ description: "The message for the paired pi session" }),
 });
 
+/** What `bridge_post` answers: the seq, and any earlier messages pi has yet to take. */
+const sentText = ({ seq, unread }: { seq: number; unread: number }): string =>
+  unread === 0 ? `sent #${String(seq)}` : `sent #${String(seq)}, ${String(unread)} earlier unread`;
+
 /** SATAN's one message out: append a turn to the outbox; the listener delivers it. */
 const bridgePost = defineTool({
   name: "bridge_post",
@@ -151,7 +155,7 @@ const bridgePost = defineTool({
     "Send an asynchronous message to the paired pi session; it starts a turn there. " +
     "It works only once pi has paired with this conversation. " +
     `Refused when the pairing ended or pi has ${String(BRIDGE_OUTBOX_CAP)} unread messages. ` +
-    "Returns sent #<seq>.",
+    "Returns sent #<seq>, with <n> earlier unread when pi has yet to take n earlier messages.",
   parameters: postParameters,
   executionMode: "sequential",
   replay: "unsafe",
@@ -162,13 +166,13 @@ const bridgePost = defineTool({
         if (!appended.ok) {
           throw new Refusal(appended.reason);
         }
-        return appended.seq;
+        return appended;
       }, ctx),
     );
     if (!posted.ok) {
       return posted.result;
     }
-    return { output: [{ type: "text", text: `sent #${String(posted.value)}` }] };
+    return { output: [{ type: "text", text: sentText(posted.value) }] };
   },
 });
 

@@ -156,13 +156,30 @@ describe("checkToken (VT-4)", () => {
 describe("appendOutbox (VT-4)", () => {
   it("allocates seqs from 1 upward and stores kind and text", () => {
     const doc = opened();
-    expect(appendOutbox(doc, "turn", "first")).toEqual({ ok: true, seq: 1 });
-    expect(appendOutbox(doc, "note", "second")).toEqual({ ok: true, seq: 2 });
+    expect(appendOutbox(doc, "turn", "first")).toEqual({ ok: true, seq: 1, unread: 0 });
+    expect(appendOutbox(doc, "note", "second")).toEqual({ ok: true, seq: 2, unread: 1 });
     expect(doc.outbox).toEqual([
       { seq: 1, kind: "turn", text: "first" },
       { seq: 2, kind: "note", text: "second" },
     ]);
     expect(doc.nextSeq).toBe(3);
+  });
+
+  it("VT-1: unread counts every unacked entry, notes included", () => {
+    const doc = opened();
+    expect(appendOutbox(doc, "turn", "ask")).toEqual({ ok: true, seq: 1, unread: 0 });
+    expect(appendOutbox(doc, "note", "aside")).toEqual({ ok: true, seq: 2, unread: 1 });
+    expect(appendOutbox(doc, "turn", "again")).toEqual({ ok: true, seq: 3, unread: 2 });
+  });
+
+  it("VT-1: unread follows entries, not seq arithmetic", () => {
+    const doc = opened();
+    appendOutbox(doc, "turn", "one");
+    // A share burns seq 2 and adds no entry; acking seq 1 leaves one entry.
+    expect(allocateShare(doc)).toEqual({ ok: true, id: 2 });
+    appendOutbox(doc, "note", "two");
+    ackEntry(doc, 1);
+    expect(appendOutbox(doc, "turn", "three")).toEqual({ ok: true, seq: 4, unread: 1 });
   });
 
   it("refuses at the cap, leaving the document unchanged", () => {
@@ -178,7 +195,11 @@ describe("appendOutbox (VT-4)", () => {
   it("accepts again once an ack makes room", () => {
     const doc = withEntries(BRIDGE_OUTBOX_CAP);
     ackEntry(doc, 1);
-    expect(appendOutbox(doc, "turn", "fits")).toEqual({ ok: true, seq: BRIDGE_OUTBOX_CAP + 1 });
+    expect(appendOutbox(doc, "turn", "fits")).toEqual({
+      ok: true,
+      seq: BRIDGE_OUTBOX_CAP + 1,
+      unread: BRIDGE_OUTBOX_CAP - 1,
+    });
   });
 
   it("refuses an unbridged document as not a bridged conversation, ahead of ended", () => {
@@ -230,7 +251,7 @@ describe("allocateShare (SL-014 PHASE-01 VT-1)", () => {
   it("interleaves with appendOutbox's seqs", () => {
     const doc = opened();
     expect(allocateShare(doc)).toEqual({ ok: true, id: 1 });
-    expect(appendOutbox(doc, "note", "between")).toEqual({ ok: true, seq: 2 });
+    expect(appendOutbox(doc, "note", "between")).toEqual({ ok: true, seq: 2, unread: 0 });
     expect(allocateShare(doc)).toEqual({ ok: true, id: 3 });
   });
 
@@ -302,7 +323,7 @@ describe("ackEntry (VT-4)", () => {
     const doc = withEntries(2);
     ackEntry(doc, 1);
     ackEntry(doc, 2);
-    expect(appendOutbox(doc, "turn", "later")).toEqual({ ok: true, seq: 3 });
+    expect(appendOutbox(doc, "turn", "later")).toEqual({ ok: true, seq: 3, unread: 0 });
     expect(seqsOf(doc)).toEqual([3]);
   });
 });

@@ -140,13 +140,23 @@ describe("bridge_post (VT-1)", () => {
     const first = await postFromModel(test, "the first message for pi");
     expect(first).toEqual({ text: "sent #1", isError: false });
     const second = await postFromModel(test, "the second message for pi");
-    expect(second).toEqual({ text: "sent #2", isError: false });
+    expect(second).toEqual({ text: "sent #2, 1 earlier unread", isError: false });
     expect(first.text).not.toContain("the first message for pi");
     expect(second.text).not.toContain("the second message for pi");
     expect(await outboxOf(test)).toEqual([
       { seq: 1, kind: "turn", text: "the first message for pi" },
       { seq: 2, kind: "turn", text: "the second message for pi" },
     ]);
+  });
+
+  it("VT-2: answers sent #<seq>, <n> earlier unread on a seeded outbox", async () => {
+    const { test } = await openPaired({ entries: 3 });
+    expect(await postFromModel(test, "after three notes")).toEqual({
+      text: "sent #4, 3 earlier unread",
+      isError: false,
+    });
+    // The count is the entries ahead of it, notes included, and no more.
+    expect((await outboxOf(test)).map((entry) => entry.seq)).toEqual([1, 2, 3, 4]);
   });
 
   it("refuses an outbox at the cap as outbox full, keeping every entry", async () => {
