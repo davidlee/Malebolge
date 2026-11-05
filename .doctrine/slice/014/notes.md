@@ -16,7 +16,7 @@ fresh-as-of: <yyyy-mm-dd> · <PHASE-NN | stage> · <head-commit>
 
 ## Harvest
 <!-- single-copy: updated in place each harvest; ids only, never restated content -->
-fresh-as-of: 2026-11-05 · PHASE-02 complete · 288f00d
+fresh-as-of: 2026-11-05 · PHASE-02 complete, PHASE-03 not started · 2087464
 
 ### Produced
 - PHASE-01: `allocateShare`, `checkOpen` (`src/bridge/pairing.ts`); `src/bridge/shared-files.ts`; VT-1, VT-2 tests. EX-1..4 met.
@@ -34,6 +34,8 @@ fresh-as-of: 2026-11-05 · PHASE-02 complete · 288f00d
 - `doctrine slice verify-vt` is not evidence here: it prints `UNATTRIBUTABLE ... keyword present` for PHASE-02 VT-2 while `clearSharedFiles` has 0 matches in `test/daemon-start.test.ts`, and for PHASE-01 although both test files changed (uncommitted). Cause not investigated.
 
 ### Open
+- PHASE-03 order: operator agreed on 2026-11-05 to waive EN-2's ordering. Text and docs first, one `malebolge-room` restart after them, then VH-1. EN-2's restart happens, but late.
+- ASM-011's probe ran the daemon on the host, not in the room VM; VH-1 is the first run in the room.
 - Live visibility of `files/` in the real pi jail; proven with `bwrap` only; PHASE-03 VH-1.
 - SL-015 (design) overlaps `src/bridge/pairing.ts` `appendOutbox`, `src/bridge/extension.ts`, `pi-bridge/posture.ts`, `docs/internals.md`. `appendOutbox` now calls `checkOpen`.
 
