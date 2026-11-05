@@ -16,7 +16,7 @@ fresh-as-of: <yyyy-mm-dd> · <PHASE-NN | stage> · <head-commit>
 
 ## Harvest
 <!-- single-copy: updated in place each harvest; ids only, never restated content -->
-fresh-as-of: 2026-11-05 · PHASE-03 EX-1..3 met, restarted, VH-1 outstanding · 1646fe8
+fresh-as-of: 2026-11-05 · PHASE-03 complete, audit next · 5f6f00c
 
 ### Produced
 - PHASE-01: `allocateShare`, `checkOpen` (`src/bridge/pairing.ts`); `src/bridge/shared-files.ts`; VT-1, VT-2 tests. EX-1..4 met.
@@ -44,6 +44,7 @@ fresh-as-of: 2026-11-05 · PHASE-03 EX-1..3 met, restarted, VH-1 outstanding · 
 - VH-1 checksum passed 2026-11-05 21:47, conversation 1: 4096 random bytes, `b3215f2f...8a81` from SATAN's source, the room's files/1/74 and pi's `sha256sum` in the jail. id 74 is that pairing's next seq. SATAN gave pi the prefix first; pi's tool result stands on its own. Operator's 21:35:57 restart removed files/3197. Outstanding: cap refusal, a restart with a share present and a direct check of `files/`.
 - VH-1 cap refusal passed 2026-11-05 21:54: 17000000 bytes refused, no new file, `nextSeq` unmoved. A real 62162-byte share (files/1/77) also matched by hash. EX-1 seen live: `sections.bridge` of entry 8056 holds `bridge_share`, despite SATAN's denial at 8167. Outstanding: restart with shares present, then check `files/`.
 - Operator, 2026-11-05: beyond design sec-2's one sentence, `BRIDGE_ENVIRONMENT` also takes IMP-035's two sentences and the three missing spaces. Fold into design at /reconcile. `wait` in the operator's text names no tool in `src`; unchecked further.
+- VH-1 complete 2026-11-05 21:59: restart on 5f6f00c with files/1/74 and 77 present; `files/` absent afterwards. All three VH-1 parts passed.
 - ASM-011's probe ran the daemon on the host, not in the room VM; VH-1 is the first run in the room.
 - Live visibility of `files/` in the real pi jail; proven with `bwrap` only; PHASE-03 VH-1.
 - SL-015 (design) overlaps `src/bridge/pairing.ts` `appendOutbox`, `src/bridge/extension.ts`, `pi-bridge/posture.ts`, `docs/internals.md`. `appendOutbox` now calls `checkOpen`.
