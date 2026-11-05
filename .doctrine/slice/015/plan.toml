@@ -1,0 +1,79 @@
+# Implementation plan for SL-015 — the authored, durable phase plan.
+#
+# This is the single source of each phase's objective, criteria, verification,
+# and links. Runtime status lives separately under .doctrine/state/ (phase
+# tracking) — never record progress here. Hand-edit freely: the tool reads this
+# file but does not rewrite it.
+schema  = "doctrine.plan.overview"
+version = 1
+slice   = "SL-015"
+
+# Canonical spec/requirement links — cite ids, never restate what they say. The
+# plan reader does not model these yet, so nothing downstream consumes them.
+[specs]
+primary       = []
+collaborators = []
+
+[requirements]
+targets      = []
+dependencies = []
+
+# One [[phase]]
+id        = "PHASE-01"
+name      = "pi takes a batch in one run"
+objective = "The pi-side half of DEC-124 and RV-035's fixes: flush to the last turn with one positional trigger, FlushPolicy retained, the seq in each header, the reply watch opened only by a triggering delivery, one ack per message, and the sentence in pi's environment."
+entrance_criteria = [
+  { id = "EN-1", text = "SL-015 design locked; RV-035 concluded" },
+  { id = "EN-2", text = "SL-014 implementation landed, so its edits to posture.ts and the bridge are in the tree" },
+]
+exit_criteria = [
+  { id = "EX-1", text = "A non-aborted settle flushes to the last turn, and exactly one delivery triggers: each row of the design's flush table holds" },
+  { id = "EX-2", text = "flushOf takes a FlushPolicy, FLUSH_POLICY is batch, and only flushOf branches on it; one-per-run cuts at the first turn" },
+  { id = "EX-3", text = "Both headers carry the seq, with the wording otherwise unchanged" },
+  { id = "EX-4", text = "A turn flushed after an abort raises no hint at the next settle; a batch's triggering turn still owes an answer (RV-035 F-2)" },
+  { id = "EX-5", text = "A persisted key no longer injected is a no-op, and a batch sends one ack per message (RV-035 F-3)" },
+  { id = "EX-6", text = "PI_BRIDGE_ENVIRONMENT carries the accepted sentence" },
+  { id = "EX-7", text = "just check passes" },
+]
+verification = [
+  { id = "VT-1", expects = "flush table rows, single trigger asserted on the inject effects, running set, deliver before agent_start buffers, trailing note flushes later and starts nothing, one-per-run policy, repeated persisted is silent, reload with a batch partly persisted", test_file = "test/pi-bridge-state.test.ts", keywords = ["flushOf", "one-per-run", "triggerTurn"], waived = false },
+  { id = "VT-2", expects = "headers carry the seq; no false hint after an abort; a batch sends one ack per message", test_file = "test/pi-bridge-shell.test.ts", keywords = ["bridge turn #", "bridge note #"], waived = false },
+]
+specs        = []
+requirements = []
+
+[[phase]]
+id        = "PHASE-02"
+name      = "bridge_post reports what is unread"
+objective = "The daemon-side half of DEC-124: appendOutbox returns unread, bridge_post's result and description report it, and docs/internals.md describes batch delivery."
+entrance_criteria = [
+  { id = "EN-1", text = "PHASE-01 complete" },
+]
+exit_criteria = [
+  { id = "EX-1", text = "appendOutbox returns the outbox length before its push as unread, every unacked entry counted" },
+  { id = "EX-2", text = "bridge_post returns sent #<seq> at zero and sent #<seq>, <n> earlier unread otherwise; its description says so" },
+  { id = "EX-3", text = "docs/internals.md describes batch delivery, the header and the unread count" },
+  { id = "EX-4", text = "just check passes" },
+]
+verification = [
+  { id = "VT-1", expects = "unread counts entries, notes included, and does not depend on consecutive seqs", test_file = "test/bridge-pairing.test.ts", keywords = ["unread"], waived = false },
+  { id = "VT-2", expects = "both result forms from a seeded outbox", test_file = "test/bridge-extension.test.ts", keywords = ["earlier unread"], waived = false },
+]
+specs        = []
+requirements = []
+
+[[phase]]
+id        = "PHASE-03"
+name      = "A real pairing takes a batch"
+objective = "The operator confirms the behaviour end to end in a real jail, which no test double shows: how pi's model handles a batch."
+entrance_criteria = [
+  { id = "EN-1", text = "PHASE-02 complete; a daemon restarted on the new code, and a pi session reloaded" },
+]
+exit_criteria = [
+  { id = "EX-1", text = "VH-1 passed, with the run recorded in the slice notes" },
+]
+verification = [
+  { id = "VH-1", expects = "While pi runs, SATAN posts three messages, the last withdrawing the first two. bridge_post reports the growing unread count. pi takes all three in its next single run, sees each number, and acts on the withdrawal." },
+]
+specs        = []
+requirements = []

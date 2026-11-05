@@ -1,0 +1,33 @@
+schema = "doctrine.knowledge"
+version = 1
+
+id = 124
+slug = "bridge-batch-delivery"
+title = "pi takes every queued bridge message up to the last turn in one run, and bridge_post reports what is unread"
+record_kind = "decision"
+status = "accepted"
+created = "2026-11-05"
+updated = "2026-11-05"
+tags = []
+
+[facet]                         # every field typed; seeded empty (captured later)
+context = "ISS-012: pi releases one buffered turn per run (DEC-090), so a correction behind k queued turns is read after k runs, and SATAN cannot see the queue: bridge_post returns only sent #<seq>."
+choice = "On a non-aborted agent_settled pi flushes every buffered message up to the last turn, and only that last turn has triggerTurn true; earlier turns inject with triggerTurn false. Trailing notes stay buffered until the next settle. A buffer with no turn flushes whole and starts nothing. An aborted settle is unchanged. FlushPolicy (batch | one-per-run) is a parameter of flushOf, with FLUSH_POLICY = batch beside it and no operator surface. Each message stays a separate injected message; its header carries its seq and kind. bridge_post returns sent #<seq>, adding ', <n> earlier unread' when n, the unacked outbox entries before this one (notes included), is above zero."
+alternatives = ["Keep one turn per run: a correction waits behind every queued turn", "Merge a batch into one message: loses each message's envelope, and DEC-080 keeps kinds per message", "Steer into the running turn: DEC-090's reasons stand", "A byte cap per batch: 1 MiB needs SATAN to type about 250k tokens in one pi run", "Count posts against turns in the reply watch: flags one post answering all, the behaviour wanted", "Parse cited seqs from replies: a reply format and parser for a rare case"]
+rationale = "pi reads the whole queue at once, so a later message can correct an earlier one in the same run, and restatements stop costing runs. The unacked outbox already approximates what pi has not taken, so the count needs no new state or frame."
+consequences = ["Refines DEC-069, DEC-079, DEC-090: a turn that is not last in a flush does not start a run", "Refines DEC-068: the ack has a second form", "A correction still waits for the run in flight; worst-case lag is one run", "Accepted residual: one bridge_post clears the reply watch for a whole batch, so a skipped question raises no hint; SATAN can ask again", "Accepted residual: a batch has no byte cap; pi's behaviour if one run overflows context is unchecked", "The one-per-run branch has a single caller until a delivery option exists, and keeps a test", "pi-to-SATAN delivery stays one per run (DEC-036)"]
+decided_by = "operator, 2026-11-05 session"
+decided_on = "2026-11-05"
+
+[evidence]                      # free-text citations (supports / contradicts / notes)
+supports    = []
+contradicts = []
+notes       = []
+
+[relationships]                 # verb-written edges (set by doctrine supersede)
+supersedes    = []   # record ids this one replaces (set by doctrine supersede)
+superseded_by = []   # set on superseded predecessor (verb-written)
+
+[[relation]]
+label = "shapes"
+target = "SL-015"

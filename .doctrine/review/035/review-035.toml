@@ -1,0 +1,96 @@
+id    = 35
+slug  = "design-review-of-sl-015"
+title = "design review of SL-015"
+# no status — a review's status is DERIVED from its findings, so
+# it is never stored (the storage rule forbids derived data in authored files).
+
+[review]
+facet     = "design"     # scope|design|plan|phase-plan|implementation|code-review|reconciliation
+raiser    = "raiser"
+responder = "responder"
+rounds_base = 0
+contests_base = 0
+concluded = true
+
+[[review.turn]]
+act = "conclude"
+role = "raiser"
+note = "Pi review (quotient review profile, max thinking) of design, DEC-124, code and pi runtime; no blockers or majors; three minors verified at site and fixed in the design."
+
+[target]                   # the outbound `reviews` edge: RV-NNN ──reviews──▶ <ref>
+ref   = "SL-015"
+
+[[finding]]
+id = "F-1"
+status = "verified"
+severity = "minor"
+title = "Code impact misses test/bridge-pairing.test.ts"
+detail = "appendOutbox gains unread; test/bridge-pairing.test.ts:159-160 asserts the whole result with toEqual, so it fails. Add the file to Code impact. Pi review, verified at site."
+disposition = "fix-now"
+response = "Added to Code impact."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "Added to Code impact."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Checked in the re-materialised design."
+
+[[finding]]
+id = "F-2"
+status = "verified"
+severity = "minor"
+title = "A turn flushed after an abort opens the reply watch, so pi gets a false unanswered hint"
+detail = "injectEffect opens the watch from delivery.kind (pi-bridge/shell.ts:363), not triggerTurn. A turn flushed with triggerTurn false after an abort leaves owed true, and the next non-aborted settle raises the hint for a run no bridge turn started. Pre-existing; the design said the watch is unchanged. Fix: a watch opens only for a delivery that triggers. The reviewer's claim that batching makes this common is not supported: the aborted flush does not change. Pi review, verified at site."
+disposition = "fix-now"
+response = "Design: a watch opens only for a triggering delivery; test added to Verification."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "Design: a watch opens only for a triggering delivery; test added to Verification."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Checked in the re-materialised design."
+
+[[finding]]
+id = "F-3"
+status = "verified"
+severity = "minor"
+title = "A batch repeats acks roughly n squared over 2 times, each a daemon commit"
+detail = "reportPersisted runs after every inject (pi-bridge/shell.ts:373) and reports every injected key on the branch; the persisted events queue until the flush's effects finish, so key 1 is reported n times, and persistedEvent (pi-bridge/state.ts:621) acks every one. ackRow commits each (src/bridge/listener.ts:343). Harmless but wasteful: up to 528 commits at the outbox cap. Pi review, verified at site."
+disposition = "fix-now"
+response = "Design: persistedEvent ignores a key no longer in injected. Chosen over the reviewer's shell fix: one guard in the pure state machine, testable there, and every existing persisted test already holds its key in injected."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "Design: persistedEvent ignores a key no longer in injected. Chosen over the reviewer's shell fix: one guard in the pure state machine, testable there, and every existing persisted test already holds its key in injected."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Checked in the re-materialised design."
+
+# Findings are append-only `[[finding]]` tables, added by `review raise`.
+# Empty here at creation — a fresh review is Active, awaiting the raiser.

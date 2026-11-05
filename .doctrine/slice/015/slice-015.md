@@ -17,30 +17,27 @@ Operator, 2026-11-05: A + B together. Batch is "a saner default". Each message k
 
 - **Batch delivery (default).** On `agent_settled`, not aborted, pi receives every buffered message up to the last turn; only that last turn starts a run. Trailing notes stay buffered, so pi is never handed a message mid-run (DEC-090).
 - **One envelope per message.** Each message in a batch stays a separate injected message, with a header carrying its id (the `seq` SATAN saw in `sent #<seq>`) and kind.
-- **One-per-run flush kept.** The current behaviour stays in the code, selectable by a single internal policy value. No operator-facing option yet.
+- **One-per-run flush kept.** The current behaviour stays in the code, selectable by `FlushPolicy`, an internal parameter of `flushOf`. No operator-facing option yet.
 - **Unread count.** `bridge_post` reports how many earlier messages pi has not taken, e.g. `sent #12, 3 earlier unread`. The source is the unacked outbox.
 - **pi's environment text** says several bridge messages can arrive at once, to be answered together, the latest winning where they conflict.
-- A decision refining DEC-069 and DEC-090, whose text this changes.
+- DEC-124, refining DEC-068, DEC-069, DEC-079 and DEC-090.
+- Two fixes from design review RV-035: the reply watch opens only for a triggering delivery, and each message is acked once.
 
 ## Non-Goals
 
 - Preempting the run in flight. A correction still waits for it; DEC-090's reasons stand.
 - A delivery option exposed to the operator or the agents.
-- The pi-to-SATAN direction (`whenBusy: followUp`). Its behaviour is unchecked; see Follow-Ups.
+- The pi-to-SATAN direction (`whenBusy: followUp`); see Follow-Ups.
 - A note kind for `bridge_post`.
 - Any bound on the exchange (IDE-013) or change to the DEC-070 budget.
+- A byte cap per batch (DEC-124).
 - SATAN's prompt text: the operator adds it directly (ISS-012 fix C).
 
 ## Summary
 
-Affected surface: `pi-bridge/state.ts`, `pi-bridge/shell.ts` (`contentOf`), `pi-bridge/posture.ts`, `src/bridge/pairing.ts` (`appendOutbox`), `src/bridge/extension.ts`, `test/pi-bridge-state.test.ts`, `docs/internals.md`.
+Affected surface: `pi-bridge/state.ts`, `pi-bridge/shell.ts` (`contentOf`), `pi-bridge/posture.ts`, `src/bridge/pairing.ts` (`appendOutbox`), `src/bridge/extension.ts`, `test/pi-bridge-state.test.ts`, `test/pi-bridge-shell.test.ts`, `test/bridge-pairing.test.ts`, `test/bridge-extension.test.ts`, `docs/internals.md`.
 
-Open questions for design:
-
-- What else the envelope carries beyond seq and kind. Outbox entries hold no timestamp.
-- Whether the policy value is a parameter of `flushOf` or a named constant beside it.
-- Whether `reply` tracking needs to change: one `bridge_post` clears `shell.reply` for a whole batch, so a partial answer goes undetected. Accepted unless design finds a cheap fix.
-- Whether the unread count includes notes, such as the withdrawal notice.
+Decided in DEC-124: the flush and trigger rule, `FlushPolicy`, the header (seq and kind, no timestamp), and the unread count (all unacked entries, notes included; plain `sent #<seq>` at zero). The reply watch is unchanged: a skipped question raises no hint, and SATAN can ask again.
 
 Assumptions and risks:
 
@@ -53,5 +50,5 @@ Done when: the state tests show a multi-turn buffer draining in one run under th
 
 ## Follow-Ups
 
-- Check whether pi-to-SATAN delivery has the same one-per-run behaviour.
+- pi-to-SATAN delivery has the same one-per-run shape (research.md). `followUpMode` is harness-wide and DEC-036 relies on it, so a fix would have to coalesce in the bridge.
 - Promote the retained policy to a delivery option, or delete it.

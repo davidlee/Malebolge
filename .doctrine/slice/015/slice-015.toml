@@ -1,7 +1,7 @@
 id = 15
 slug = "bridge-batch-delivery"
 title = "pi drains queued bridge messages into one run, and bridge_post reports what is unread"
-status = "design"
+status = "ready"
 created = "2026-11-05"
 updated = "2026-11-05"
 tags = []
@@ -20,11 +20,43 @@ intent = "scope-relevant"
 
 [[selector]]
 selector = "test/pi-bridge-state.test.ts"
-intent = "scope-relevant"
+intent = "design-target"
 
 [[selector]]
 selector = "docs/internals.md"
-intent = "scope-relevant"
+intent = "design-target"
+
+[[selector]]
+selector = "pi-bridge/state.ts"
+intent = "design-target"
+
+[[selector]]
+selector = "pi-bridge/shell.ts"
+intent = "design-target"
+
+[[selector]]
+selector = "pi-bridge/posture.ts"
+intent = "design-target"
+
+[[selector]]
+selector = "src/bridge/pairing.ts"
+intent = "design-target"
+
+[[selector]]
+selector = "src/bridge/extension.ts"
+intent = "design-target"
+
+[[selector]]
+selector = "test/pi-bridge-shell.test.ts"
+intent = "design-target"
+
+[[selector]]
+selector = "test/bridge-extension.test.ts"
+intent = "design-target"
+
+[[selector]]
+selector = "test/bridge-pairing.test.ts"
+intent = "design-target"
 
 [[relation]]
 label = "fulfils"
