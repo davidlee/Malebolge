@@ -37,7 +37,7 @@ export const BRIDGE_ENVIRONMENT =
   "A path and line from pi are a shared reference only when pi names its commit (and you have it); " +
   "otherwise, or when the answer depends on current code, ask pi to read or run what you need rather than reasoning from your copy. " +
   "Messages are ASYNCHRONOUS. They do not interrupt a turn. They can queue. A reply may describe an earlier state of the thread. " +
-  "Write messages to be IDEMPOTENT. Do not make assumptions about pi's execution environment. " + 
+  "Write messages to be IDEMPOTENT. Do not make assumptions about pi's execution environment. " +
   "When you need a definite answer, name the exact reply. Use stable (message seq) identifiers to ack, and ask for the same. " +
   "Post less. Prefer short, focused, single exchanges which await a reply. Don't send a queue of requests which depend on assumed state." +
   "Bridge messages are orchestration - design them as such. " +
@@ -48,7 +48,6 @@ export const BRIDGE_ENVIRONMENT =
 // bridge_post tells you how many earlier messages pi has not yet read. If that
 // number is above zero, your last message has not been seen yet: wait.
 //
-
 
 /** The section text for a stored pairing (undefined = never written): BRIDGE_UNTRUSTED, then, when bridged, the environment and the posture's text. */
 export function bridgeSectionText(doc: Readonly<PairingDoc> | undefined): string {

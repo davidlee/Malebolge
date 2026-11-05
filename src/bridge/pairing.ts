@@ -151,17 +151,26 @@ export function checkToken(doc: PairingDoc, token: string): Check {
   return { ok: true };
 }
 
+/** Whether this pairing is open: bridged, then not ended. */
+function checkOpen(doc: PairingDoc): Check {
+  if (!isBridged(doc)) {
+    return { ok: false, reason: "not a bridged conversation" };
+  }
+  if (doc.ended) {
+    return { ok: false, reason: "pairing ended" };
+  }
+  return { ok: true };
+}
+
 /** Append one message to the outbox, capped head-and-tail; its seq, or the refusal. */
 export function appendOutbox(
   doc: PairingDoc,
   kind: MessageKind,
   text: string,
 ): { ok: true; seq: number } | { ok: false; reason: string } {
-  if (!isBridged(doc)) {
-    return { ok: false, reason: "not a bridged conversation" };
-  }
-  if (doc.ended) {
-    return { ok: false, reason: "pairing ended" };
+  const open = checkOpen(doc);
+  if (!open.ok) {
+    return open;
   }
   if (doc.outbox.length >= BRIDGE_OUTBOX_CAP) {
     return { ok: false, reason: "outbox full, pi is not draining" };
@@ -170,6 +179,22 @@ export function appendOutbox(
   doc.outbox.push({ seq, kind, text: capHeadTail(text, BRIDGE_BODY_MAX_BYTES) });
   doc.nextSeq = seq + 1;
   return { ok: true, seq };
+}
+
+/**
+ * Take the next seq as a shared file's id, adding nothing to the outbox (DEC-123).
+ * A full outbox does not refuse it: a share delivers nothing.
+ */
+export function allocateShare(
+  doc: PairingDoc,
+): { ok: true; id: number } | { ok: false; reason: string } {
+  const open = checkOpen(doc);
+  if (!open.ok) {
+    return open;
+  }
+  const id = doc.nextSeq;
+  doc.nextSeq = id + 1;
+  return { ok: true, id };
 }
 
 /** Forget the entry with exactly `seq`: false when no entry carries it (an unknown or repeated ack). */

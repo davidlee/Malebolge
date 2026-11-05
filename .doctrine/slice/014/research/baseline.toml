@@ -3,4 +3,6 @@ date = "2026-11-05"
 
 [hashes]
 ".doctrine/slice/014/design.md" = "b7390def641d7e89c51f30a16ccae0a03e3f652f003bd17e032ac48aedef02ae"
+".doctrine/slice/014/plan.md" = "68271c2883f862c569e9f1d1011a8ee68e9d608c50b570a2e2d83b982dbba6c9"
+".doctrine/slice/014/plan.toml" = "290204e8bcbe79c474735e8fbe8ce9cb3c47f9192f295abc3d9c43872394647f"
 ".doctrine/slice/014/slice-014.md" = "96d67b9ccea1af0a1bf4d167ad6d97f955b645039314e8a1de2c627d20981a8b"

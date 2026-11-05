@@ -1,0 +1,46 @@
+memory_uid = "mem_01a1aab6bd5879109c39cb5035e33529"
+memory_key = "mem.fact.malebolge.pi-env-read-traps"
+schema_version = 1
+memory_type = "fact"
+status = "active"
+title = "pi-env file reads: fileInfo is lstat, readBinaryFile is unbounded on non-regular files"
+summary = "To bound a read of an untrusted path, use openBinaryReader, info() and a bounded read"
+created = "2026-11-05"
+updated = "2026-11-05"
+
+[scope]
+paths = []
+globs = ["src/bridge/**"]
+commands = []
+tags = ["pi-env", "bridge"]
+workspace = "default"
+repo = "github.com/davidlee/Malebolge"
+repo_id_kind = "remote"
+repo_id_confidence = "high"
+
+[git]
+anchor_kind = "checkout_state"
+commit = ""
+tree = "b9ff893b504fca570d4f28baa8e732d3450cb3c1"
+ref_name = "refs/heads/main"
+checkout_state_id = "9c7f6fb345a084fc2accfd06ec7dbc22b2c0a2aefe793ed4da17025e04942aa9"
+base_commit = "d7c0dbca8d8faadd97ac8ee3c4d0f75fa1c20af1"
+verified_sha = ""
+normalizer = "forget.checkout.v1"
+
+[review]
+verification_state = "unverified"
+reviewed = ""
+review_by = ""
+
+[trust]
+trust_level = "medium"
+
+[ranking]
+severity = "high"
+weight = 0
+
+[[source]]
+kind = "doc"
+ref = "RV-034"
+

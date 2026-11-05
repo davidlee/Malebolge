@@ -15,6 +15,7 @@ import type { BridgeHost } from "../src/bridge/listener.ts";
 import {
   ackEntry,
   admitTurn,
+  allocateShare,
   appendOutbox,
   BRIDGE_OUTBOX_CAP,
   BRIDGE_TURN_BUDGET,
@@ -215,6 +216,59 @@ describe("appendOutbox (VT-4)", () => {
     const exact = "x".repeat(BRIDGE_BODY_MAX_BYTES);
     appendOutbox(doc, "note", exact);
     expect(doc.outbox[0]?.text).toBe(exact);
+  });
+});
+
+describe("allocateShare (SL-014 PHASE-01 VT-1)", () => {
+  it("hands out increasing ids from nextSeq", () => {
+    const doc = opened();
+    expect(allocateShare(doc)).toEqual({ ok: true, id: 1 });
+    expect(allocateShare(doc)).toEqual({ ok: true, id: 2 });
+    expect(doc.nextSeq).toBe(3);
+  });
+
+  it("interleaves with appendOutbox's seqs", () => {
+    const doc = opened();
+    expect(allocateShare(doc)).toEqual({ ok: true, id: 1 });
+    expect(appendOutbox(doc, "note", "between")).toEqual({ ok: true, seq: 2 });
+    expect(allocateShare(doc)).toEqual({ ok: true, id: 3 });
+  });
+
+  it("leaves the outbox untouched", () => {
+    const doc = withEntries(2);
+    const before = structuredClone(doc.outbox);
+    expect(allocateShare(doc)).toEqual({ ok: true, id: 3 });
+    expect(doc.outbox).toEqual(before);
+    expect(seqsOf(doc)).toEqual([1, 2]);
+  });
+
+  it("continues the ids across a re-pair", () => {
+    const doc = withEntries(2);
+    expect(allocateShare(doc)).toEqual({ ok: true, id: 3 });
+    openPairing(doc, "delegate", "other", "next-token");
+    expect(allocateShare(doc)).toEqual({ ok: true, id: 4 });
+  });
+
+  it("still allocates when the outbox is at the cap: it delivers nothing", () => {
+    const doc = withEntries(BRIDGE_OUTBOX_CAP);
+    expect(allocateShare(doc)).toEqual({ ok: true, id: BRIDGE_OUTBOX_CAP + 1 });
+    expect(doc.outbox).toHaveLength(BRIDGE_OUTBOX_CAP);
+  });
+
+  it("refuses an unbridged document as not a bridged conversation, ahead of ended", () => {
+    const doc = initialDoc();
+    endPairing(doc);
+    const before = structuredClone(doc);
+    expect(allocateShare(doc)).toEqual({ ok: false, reason: "not a bridged conversation" });
+    expect(doc).toEqual(before);
+  });
+
+  it("refuses an ended pairing, leaving the document unchanged", () => {
+    const doc = withEntries(2);
+    endPairing(doc);
+    const before = structuredClone(doc);
+    expect(allocateShare(doc)).toEqual({ ok: false, reason: "pairing ended" });
+    expect(doc).toEqual(before);
   });
 });
 

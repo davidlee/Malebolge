@@ -18,7 +18,11 @@ collaborators = []
 targets      = []
 dependencies = []
 
-# One [[phase]]
+# One [[phase]] per ordered phase, in execution order — the authored array order
+# IS the order; never sort by id. Ids are PHASE-NN (zero-padded), immutable and
+# never reused once authored. Criterion ids are local to their phase, bare, and
+# equally immutable.
+[[phase]]
 id        = "PHASE-01"
 name      = "Allocate ids and own the files layout"
 objective = "allocateShare in pairing.ts and the new shared-files module, with no tool yet: pure id allocation and the on-disk layout, each tested alone."
