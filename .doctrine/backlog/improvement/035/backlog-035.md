@@ -18,6 +18,10 @@ SL-014 VH-1, 2026-11-05, conversation 1. SATAN posted to pi, then ran `sleep 45`
 
 `BRIDGE_ENVIRONMENT` says messages do not interrupt a turn, but not the consequence. Add: a reply reaches you only after your turn ends, so end the turn rather than wait inside it. The text is the operator's. SL-015's unread count touches the same text.
 
+## Done
+
+2026-11-05, on the operator's word, under SL-014: both sentences are in `BRIDGE_ENVIRONMENT`.
+
 ## Also seen
 
 `bridge_share`'s path does not exist inside the room. At 21:49 SATAN ran `ls` on it, failed, and told the operator pi could not have the file; pi's matching hash arrived seconds later (entries 8092-8107). The tool result or `BRIDGE_ENVIRONMENT` could say the path is pi's and cannot be checked from the room.

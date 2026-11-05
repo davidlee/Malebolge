@@ -53,13 +53,15 @@ export const BRIDGE_ENVIRONMENT =
   "A path and line from pi are a shared reference only when pi names its commit (and you have it); " +
   "otherwise, or when the answer depends on current code, ask pi to read or run what you need rather than reasoning from your copy. " +
   "bridge_share copies a room file to a path pi can read and returns its id and path; send the path with bridge_post. " +
+  "That path is pi's: it does not exist in the room, so you cannot check it from here. " +
   "Messages are ASYNCHRONOUS. They do not interrupt a turn. They can queue. A reply may describe an earlier state of the thread. " +
+  "A reply reaches you only after your turn ends, so do not sleep or poll for one: end the turn. " +
   "Write messages to be IDEMPOTENT. Do not make assumptions about pi's execution environment. " +
   "When you need a definite answer, name the exact reply. Use stable (message seq) identifiers to ack, and ask for the same. " +
-  "Post less. Prefer short, focused, single exchanges which await a reply. Don't send a queue of requests which depend on assumed state." +
+  "Post less. Prefer short, focused, single exchanges which await a reply. Don't send a queue of requests which depend on assumed state. " +
   "Bridge messages are orchestration - design them as such. " +
-  "When the work is done, say so once and stop." +
-  "Use wait to ensure you have the option to continue if you may need it." +
+  "When the work is done, say so once and stop. " +
+  "Use wait to ensure you have the option to continue if you may need it. " +
   "Your replies here do not reach pi; only bridge_post does.";
 //
 // bridge_post tells you how many earlier messages pi has not yet read. If that
