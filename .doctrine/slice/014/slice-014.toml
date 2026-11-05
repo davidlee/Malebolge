@@ -1,0 +1,56 @@
+id = 14
+slug = "bridge-share"
+title = "SATAN shares a room file with pi through the bridge directory"
+status = "ready"
+created = "2026-11-05"
+updated = "2026-11-05"
+tags = []
+
+[relationships]
+needs = []                      # slice→work hard prerequisite
+after = []                      # slice→work soft sequence: { to, rank }
+
+[[selector]]
+selector = "src/bridge/**"
+intent = "scope-relevant"
+
+[[selector]]
+selector = "pi-bridge/posture.ts"
+intent = "design-target"
+
+[[selector]]
+selector = "docs/internals.md"
+intent = "design-target"
+
+[[selector]]
+selector = "src/daemon-extensions.ts"
+intent = "design-target"
+
+[[selector]]
+selector = "src/daemon-start.ts"
+intent = "design-target"
+
+[[selector]]
+selector = "src/bridge/shared-files.ts"
+intent = "design-target"
+
+[[selector]]
+selector = "src/bridge/pairing.ts"
+intent = "design-target"
+
+[[selector]]
+selector = "src/bridge/extension.ts"
+intent = "design-target"
+
+[[relation]]
+label = "related"
+target = "IMP-034"
+
+# STRUCTURAL relations are uniform `[[relation]]` rows, never a typed
+# `[relationships]` axis. Slices carry no typed STRUCTURAL
+# relation axes — the `[relationships]` table above holds only the dep/seq payload
+# (`needs`/`after`). Author a structural edge with the `doctrine link` verb
+# — it validates the (source, label) pair and resolves the target:
+#   doctrine link SL-NNN specs SPEC-NNN
+#   doctrine link SL-NNN governed_by ADR-NNN
+# `doctrine inspect SL-NNN` renders the inbound + outbound edges.

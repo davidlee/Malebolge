@@ -1,0 +1,33 @@
+schema = "doctrine.knowledge"
+version = 1
+
+id = 123
+slug = "a-shared-files-id-comes-from-nextseq-and-is-encoded-in-its-path"
+title = "A shared file's id comes from nextSeq and is encoded in its path"
+record_kind = "decision"
+status = "accepted"
+created = "2026-11-05"
+updated = "2026-11-05"
+tags = []
+
+[facet]                         # every field typed; seeded empty (captured later)
+context = "SL-014: operator wants one sequential, monotonic id on both ends, returned by the tool and encoded in the path."
+choice = "bridge_share allocates the id from the pairing's nextSeq in a commit, just before writing the file. The file is files/<conversation>/<id>. The tool returns the id and the path. Messages and files share one sequence."
+alternatives = ["A separate nextShare counter: files strictly 1, 2, 3, at the cost of a stored field and a default for existing pairings", "Random names: no protection, since every pi jail can list the directory"]
+rationale = "No new stored field; nextSeq already survives re-pairing and is never reused (DEC-066, DEC-106). Delivery does not assume consecutive seqs. The ids also show the order of files and messages."
+consequences = ["Files alone have gaps in their ids", "A failed write leaves a gap, never a path to a missing file", "An id is never reused, so one in pi's history cannot later mean a different file"]
+decided_by = "operator, 2026-11-05 session"
+decided_on = "2026-11-05"
+
+[evidence]                      # free-text citations (supports / contradicts / notes)
+supports    = []
+contradicts = []
+notes       = []
+
+[relationships]                 # verb-written edges (set by doctrine supersede)
+supersedes    = []   # record ids this one replaces (set by doctrine supersede)
+superseded_by = []   # set on superseded predecessor (verb-written)
+
+[[relation]]
+label = "shapes"
+target = "SL-014"

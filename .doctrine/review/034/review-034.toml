@@ -1,0 +1,382 @@
+id    = 34
+slug  = "design-review-of-sl-014"
+title = "design review of SL-014"
+# no status — a review's status is DERIVED from its findings, so
+# it is never stored (the storage rule forbids derived data in authored files).
+
+[review]
+facet     = "design"     # scope|design|plan|phase-plan|implementation|code-review|reconciliation
+raiser    = "raiser"
+responder = "responder"
+rounds_base = 0
+contests_base = 0
+concluded = true
+
+[[review.turn]]
+act = "conclude"
+role = "raiser"
+note = "Adversarial quotient pass over design.md against code, governance and evidence"
+
+[[review.turn]]
+act = "conclude"
+role = "raiser"
+note = "Two adversarial quotient rounds over design.md against code, governance and evidence; round 3 fixes checked by the orchestrator"
+
+[[review.turn]]
+act = "conclude"
+role = "raiser"
+note = "Two adversarial quotient rounds; round 3 fixes checked by the orchestrator; routes added to F-1 and F-2"
+
+[target]                   # the outbound `reviews` edge: RV-NNN ──reviews──▶ <ref>
+ref   = "SL-014"
+
+[[finding]]
+id = "F-1"
+status = "verified"
+severity = "blocker"
+title = "the 16 MiB cap is enforced on `fileInfo`'s lstat, not on the bytes actually read or written"
+detail = """F-1 · blocker · claim: the 16 MiB cap is enforced on `fileInfo`'s lstat, not on the bytes actually read or written; DEC-121's "per-file bound protects daemon memory" does not hold. Three vectors: (a) a symlink reports the link's own `kind:"symlink"`/small `size`, so it passes both the "not a directory" and the cap check, and `readBinaryFile` opens the target; (b) a target whose `stat.kind !== "file"` (FIFO, device) makes the reader take `size = 0` and loop `pread` appending 64 KiB chunks with **no cap at all** — `/dev/zero` via symlink OOMs the daemon; a symlink to a FIFO blocks in `open`, where no abort is checked; (c) a file growing after `fileInfo` is read up to 2 GiB into daemon memory, not "above the cap". scenario: SATAN runs `ln -s /dev/zero /tmp/z`, calls `bridge_share {path:"/tmp/z"}`: fileInfo ok (symlink, size 7) → readBinaryFile loops forever → daemon RSS climbs until the room's 6.3 G tmpfs/OOM kills it, taking every conversation with it; or `ln -s ~/big.img` shares 1 GiB despite the cap. evidence: design.md:20-21 (checks are lstat + size only); node_modules/@earendil-works/pi-env/dist/remote-env.js:596 (`lstat`), :28-37 (`toInfo` passes symlink through), :391-408 (`size = kind==="file" ? size : 0`, then the unbounded loop, comment "as for FIFOs and devices"). fix: `openBinaryReader(path, {noFollow:true})`, then `info()` on the handle, require `kind === "file"` and `size <= BRIDGE_SHARE_MAX_BYTES`, and refuse if the returned `Uint8Array` is longer than the cap."""
+disposition = "fix-now"
+response = "Unchanged from the earlier answer: openBinaryReader, info() on the handle, read bounded by that size. Reviewer confirmed in round 2."
+route = "review"
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "Verified: fileInfo is lstat (remote-env.js) and readFile reads a non-regular file without bound. Replaced fileInfo+readBinaryFile with openBinaryReader, info() on the handle, and a read bounded by that size. noFollow not adopted: a symlink to a regular file is fine, and the reader rejects non-regular targets. DEC-121 amended."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Reviewer confirmed in round 2 (quotient run 13)"
+
+[[finding.turn]]
+act = "reopen"
+role = "raiser"
+note = "Reopened only to add the route the design gate requires"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+route = "review"
+response = "Unchanged from the earlier answer: openBinaryReader, info() on the handle, read bounded by that size. Reviewer confirmed in round 2."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Reviewer confirmed in round 2"
+
+[[finding]]
+id = "F-2"
+status = "verified"
+severity = "major"
+title = """pi's new sentence attributes *any* path under `files/` to "a file it shared", but the directory is one shared """
+detail = """F-2 · major · claim: pi's new sentence attributes *any* path under `files/` to "a file it shared", but the directory is one shared namespace across pairings (accepted), so provenance is asserted where none exists. scenario: pairing A shares `files/3/1`; pairing B's pi lists `files/`, reads `files/3/1`, and treats another conversation's file as material SATAN handed it — the untrusted-data framing is intact but the *authorship* claim is false, and the path already encodes the conversation so the check is free. evidence: design.md:65 ("a path SATAN sends under the bridge's files directory is a file it shared"); slice-014.md Non-Goals (every paired pi reads every shared file); DEC-065 (one uid, no isolation). fix: say "a file under `files/<your pairing's conversation>/` is a file SATAN shared with you; anything else there is another pairing's — never read it.""""
+disposition = "fix-now"
+response = "Unchanged from the earlier answer: pi's text says a path SATAN sends you, and to read no other path there. Reviewer confirmed in round 2."
+route = "review"
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "Partly: the sentence says a path SATAN sends, not any path under files/, so the misattribution scenario does not follow from it. The cheap clause is worth having: pi's text now says a path SATAN sends you, and to read no other path there."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Reviewer confirmed in round 2 (quotient run 13)"
+
+[[finding.turn]]
+act = "reopen"
+role = "raiser"
+note = "Reopened only to add the route the design gate requires"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+route = "review"
+response = "Unchanged from the earlier answer: pi's text says a path SATAN sends you, and to read no other path there. Reviewer confirmed in round 2."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Reviewer confirmed in round 2"
+
+[[finding]]
+id = "F-3"
+status = "verified"
+severity = "minor"
+title = """the design's guarantee "SATAN never holds a path to a missing or partial file" is false on a failed write: Nod"""
+detail = """F-3 · minor · claim: the design's guarantee "SATAN never holds a path to a missing or partial file" is false on a failed write: Node's fs error message carries the path, and the partial file is left in place. scenario: tmpfs fills mid-write → `ENOSPC: no space left on device, write '/run/…/files/3/9'` → SATAN retries, gets id 10, and can post the path from the earlier error text; pi reads 3 MiB of a truncated file and reports it as the whole. evidence: design.md:23; DEC-123 consequence "A failed write leaves a gap, never a path to a missing file" — true only of the success path. fix: write to `<id>.tmp`, `rename` into place (atomic, free on tmpfs), unlink on any failure, and return a refusal whose text contains no path."""
+disposition = "fix-now"
+response = "Observation accepted: a partial file could remain. Design now removes it on a failed write and refuses with no path. tmp+rename not adopted: pi only receives a path after the write finishes, so atomic visibility buys nothing."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "Observation accepted: a partial file could remain. Design now removes it on a failed write and refuses with no path. tmp+rename not adopted: pi only receives a path after the write finishes, so atomic visibility buys nothing."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Reviewer confirmed in round 2 (quotient run 13)"
+
+[[finding]]
+id = "F-4"
+status = "verified"
+severity = "minor"
+title = "`clearSharedFiles`'s failure policy is unspecified, and DEC-122's invariant is unenforced if the clear is best"
+detail = """F-4 · minor · claim: `clearSharedFiles`'s failure policy is unspecified, and DEC-122's invariant is unenforced if the clear is best-effort. scenario: `files/` is not a plain directory (a leftover bind mount, a symlink, an EACCES from a hand-made 0500 dir): either the room start dies *after* both sockets are claimed with a raw fs error, or a swallowed error leaves pre-restart files that DEC-122 says are gone, with no log line saying so. evidence: design.md:33 ("removes `files/`"), unix-socket.ts:157-166 (the start check covers only the bridge directory itself). fix: decide "start fails, with a message naming the directory", and add a test that seeds `files/` as a regular file and as a symlink."""
+disposition = "fix-now"
+response = "A failed clear now stops the start, naming the directory. rm with force and recursive removes a regular file or symlink without following it, so those are not failures; one test covers files/ as a regular file."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "A failed clear now stops the start, naming the directory. rm with force and recursive removes a regular file or symlink without following it, so those are not failures; one test covers files/ as a regular file."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Reviewer confirmed in round 2 (quotient run 13)"
+
+[[finding]]
+id = "F-5"
+status = "verified"
+severity = "minor"
+title = "path equality between daemon and pi jail rests on the socket path, but config only checks basenames, so a daem"
+detail = """F-5 · minor · claim: path equality between daemon and pi jail rests on the socket path, but config only checks basenames, so a daemon can write where the launch side does not bind. scenario: daemon started with `MALEBOLGE_BRIDGE_SOCKET=$HOME/room/bridge/bridge.sock` (passes `inProfileDir`) while the pi launcher, without that variable, binds `$XDG_RUNTIME_DIR/satan/durable/room/bridge` → `bridge_share` returns `shared #7: $HOME/room/bridge/files/…` and pi gets ENOENT; a success result naming an unreadable path. evidence: src/config.ts:207-215,229; design.md:27 ("pi reads the same path the daemon wrote"); docs/internals.md:449. Launcher side unconfirmed (outside this repo). fix: refuse a socket path outside the profile's default bridge directory, or have the tool report the path only after the VH check pins the bind source."""
+disposition = "aligned"
+response = "Contested. pi reaches bridge.sock through the same bind, so a daemon whose socket is outside the bound directory has no pi to pair with, and bridge_share refuses as unbridged. The success case the finding describes needs a pairing that this layout prevents. Jail binds the directory at its host path (flakes jailed-agents.nix, DEC-074)."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "aligned"
+response = "Contested. pi reaches bridge.sock through the same bind, so a daemon whose socket is outside the bound directory has no pi to pair with, and bridge_share refuses as unbridged. The success case the finding describes needs a pairing that this layout prevents. Jail binds the directory at its host path (flakes jailed-agents.nix, DEC-074)."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Reviewer confirmed in round 2 (quotient run 13)"
+
+[[finding]]
+id = "F-6"
+status = "verified"
+severity = "minor"
+title = "the design never says the read gets the *call's* `Context`, so an abort does not necessarily stop a 16 MiB (or"
+detail = """F-6 · minor · claim: the design never says the read gets the *call's* `Context`, so an abort does not necessarily stop a 16 MiB (or 2 GiB) ssh read, and abort during the write is unhandled. scenario: operator aborts while the read is in flight; the room channel stays busy until the read ends, the task settles as "may have partially run", and any bytes already written stay on tmpfs under an id SATAN never received. evidence: design.md:21-23 (no context mentioned); harness/types.d.ts:166 (`api.env`) vs tool `context` (`grep.ts:376` passes it); remote-env.js:392 checks `signal` only between chunks. fix: state that `fileInfo`/`readBinaryFile` take the tool context, aborted mid-write → unlink, and add an abort test."""
+disposition = "fix-now"
+response = "Design now passes the tool's context to open, info and read, and closes the reader in a finally. No abort-during-write handling: a tmpfs write of at most 16 MiB is brief, and a stray file goes at the next start. No separate abort test."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "Design now passes the tool's context to open, info and read, and closes the reader in a finally. No abort-during-write handling: a tmpfs write of at most 16 MiB is brief, and a stray file goes at the next start. No separate abort test."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Reviewer confirmed in round 2 (quotient run 13)"
+
+[[finding]]
+id = "F-7"
+status = "verified"
+severity = "minor"
+title = "the verification section leaves the design's load-bearing assumptions untested and does not cover the refusals"
+detail = "F-7 · minor · claim: the verification section leaves the design's load-bearing assumptions untested and does not cover the refusals it promises. scenario: nothing red/green for symlink, FIFO/device, a file growing past the cap, the 0700/0600 modes, the failed-write path, or the tool's `description` (which is the only text the model reads at call time) — a regression reintroducing F-1 passes CI. evidence: design.md Verification (binary, ids, re-pair, five refusals, at-cap, room-clear, toolsets) vs design.md:20-23,33. fix: add the four missing cases (symlink, non-regular, growth, write failure) and one that asserts the returned path's mode and parent mode."
+disposition = "fix-now"
+response = "Added tests for non-regular files, symlink to a device, symlink above the cap, symlink to a regular file, and failed write. Growth is bounded by construction of the read. Modes dropped under F-9. No test pins description wording, per the project's preference against prompt-phrase tests."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "Added tests for non-regular files, symlink to a device, symlink above the cap, symlink to a regular file, and failed write. Growth is bounded by construction of the read. Modes dropped under F-9. No test pins description wording, per the project's preference against prompt-phrase tests."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Reviewer confirmed in round 2 (quotient run 13)"
+
+[[finding]]
+id = "F-8"
+status = "verified"
+severity = "minor"
+title = 'the design asserts "DEC-098 needs no revision" while its own research lists DEC-098 as a revision candidate, a'
+detail = """F-8 · minor · claim: the design asserts "DEC-098 needs no revision" while its own research lists DEC-098 as a revision candidate, and DEC-098's choice enumerates what crosses as bridge_post plus the pi command. scenario: a file's bytes now reach pi's jail before any `bridge_post`; the record that answers "what crosses a pairing" stays silent about the directory, so a later reader (or CHR-008) reinstates the old claim that only messages cross. evidence: design.md:63; research.md "Revision candidates: DEC-098"; DEC-098 choice text. fix: amend DEC-098's choice with the shared directory as a channel whose name travels by `bridge_post`."""
+disposition = "fix-now"
+response = "Correct: the design's no-revision claim was wrong, because bytes now cross outside bridge_post. DEC-098's choice amended; DEC-120 rationale and consequences corrected; design text fixed."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "Correct: the design's no-revision claim was wrong, because bytes now cross outside bridge_post. DEC-098's choice amended; DEC-120 rationale and consequences corrected; design text fixed."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Reviewer confirmed in round 2 (quotient run 13)"
+
+[[finding]]
+id = "F-9"
+status = "verified"
+severity = "minor"
+title = "the 0700/0600 discipline excludes nobody the design says it excludes — the bridge directory is already forced "
+detail = 'F-9 · minor · over-engineering · claim: the 0700/0600 discipline excludes nobody the design says it excludes — the bridge directory is already forced 0700 by `servePrivateUnix`, and every jail is the same uid. scenario: code, tests and prose carry a mode contract that cannot fail in the deployed layout and is not tested, so it is either dead assurance or an untested claim. evidence: design.md:33 ("keep out other users, not other jails"); unix-socket.ts:157-166; DEC-065. fix: drop the mode sentence (and the explicit modes) or keep it and assert it in a test.'
+disposition = "fix-now"
+response = "Accepted: explicit modes and the mode sentence dropped. The bridge directory's 0700 covers files/."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "Accepted: explicit modes and the mode sentence dropped. The bridge directory's 0700 covers files/."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Reviewer confirmed in round 2 (quotient run 13)"
+
+[[finding]]
+id = "F-10"
+status = "verified"
+severity = "minor"
+title = 'the optional `bridgeFiles?` plus "if the tool is ever reached without it, it refuses" is unreachable — builder'
+detail = 'F-10 · minor · over-engineering · claim: the optional `bridgeFiles?` plus "if the tool is ever reached without it, it refuses" is unreachable — builders are per name and the host never builds `bridge`. scenario: an extra refusal branch, an extra test, and an optional field that weakens the type for a state that cannot occur. evidence: src/daemon-extensions.ts:46-57 (`builders` map, `build` per allowed name); design.md:56. fix: make the directory argument required in the factory and delete the refusal branch.'
+disposition = "fix-now"
+response = "Accepted, following the mail precedent: the directory argument is required, the bridge builder is added only when present, and the refusal branch is gone."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "Accepted, following the mail precedent: the directory argument is required, the bridge builder is added only when present, and the refusal branch is gone."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Reviewer confirmed in round 2 (quotient run 13)"
+
+[[finding]]
+id = "F-11"
+status = "verified"
+severity = "minor"
+title = "A short read reports success, so a shrinking file is shared as a prefix"
+detail = "reader.read returns ok with fewer bytes at end of file. A file truncated between info() and read yields shared #N naming a prefix. Fix: refuse unless bytes.length === size."
+disposition = "fix-now"
+response = "Verified against index.d.ts: fewer bytes only at end of file. A short result is now refused, with a test."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "Verified against index.d.ts: fewer bytes only at end of file. A short result is now refused, with a test."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Round 3 change or contest checked by the orchestrator against design.md and record-121.toml; not re-reviewed by pi"
+
+[[finding]]
+id = "F-12"
+status = "verified"
+severity = "minor"
+title = "DEC-121 names fileInfo, a mechanism the revision no longer uses"
+detail = "The record's choice and growth consequence are said to be stale against design.md:20-21."
+disposition = "aligned"
+response = "Contested: DEC-121 was amended in the previous round; it now reads the opened file (openBinaryReader, then info), and its consequence is that a growing file is cut at the checked size. grep of record-121.toml confirms."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "aligned"
+response = "Contested: DEC-121 was amended in the previous round; it now reads the opened file (openBinaryReader, then info), and its consequence is that a growing file is cut at the checked size. grep of record-121.toml confirms."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Round 3 change or contest checked by the orchestrator against design.md and record-121.toml; not re-reviewed by pi"
+
+[[finding]]
+id = "F-13"
+status = "verified"
+severity = "minor"
+title = "The mapping from FileError to refusal text is unspecified"
+detail = "An implementer could throw a FileError so a refused directory reaches SATAN as a tool failure beside the partial-run message. Fix: state the mapping, with aborted as a failure."
+disposition = "fix-now"
+response = "Design now states it: a FileError from steps 2 to 4 becomes a refusal carrying its message; aborted is thrown."
+
+[[finding.turn]]
+act = "raise"
+role = "raiser"
+
+[[finding.turn]]
+act = "dispose"
+role = "responder"
+disposition = "fix-now"
+response = "Design now states it: a FileError from steps 2 to 4 becomes a refusal carrying its message; aborted is thrown."
+
+[[finding.turn]]
+act = "verify"
+role = "raiser"
+note = "Round 3 change or contest checked by the orchestrator against design.md and record-121.toml; not re-reviewed by pi"
+
+# Findings are append-only `[[finding]]` tables, added by `review raise`.
+# Empty here at creation — a fresh review is Active, awaiting the raiser.

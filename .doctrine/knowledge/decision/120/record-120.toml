@@ -1,0 +1,33 @@
+schema = "doctrine.knowledge"
+version = 1
+
+id = 120
+slug = "bridge-share-returns-the-shared-files-path-satan-sends-it-with-bridge-post"
+title = "bridge_share returns the shared file's path; SATAN sends it with bridge_post"
+record_kind = "decision"
+status = "accepted"
+created = "2026-11-05"
+updated = "2026-11-05"
+tags = []
+
+[facet]                         # every field typed; seeded empty (captured later)
+context = "SL-014: SATAN needs to hand pi a room file verbatim."
+choice = "bridge_share {path} copies the room file into the bridge directory's files/ and returns the path pi reads it at. It does not touch the outbox. SATAN sends the path with bridge_post. The tool refuses when the conversation is not bridged or the pairing ended (DEC-100)."
+alternatives = ["The tool appends a note or turn itself: needs a kind choice, and a second route to pi"]
+rationale = "bridge_post stays the one route for messages, so BRIDGE_ENVIRONMENT's closing sentence holds. SATAN can say what the file is."
+consequences = ["SATAN may forget to send the path; the result text tells it to", " and the cost is an unused file", "File bytes now cross a pairing outside bridge_post; DEC-098's statement of what crosses says so"]
+decided_by = "operator, 2026-11-05 session"
+decided_on = "2026-11-05"
+
+[evidence]                      # free-text citations (supports / contradicts / notes)
+supports    = []
+contradicts = []
+notes       = []
+
+[relationships]                 # verb-written edges (set by doctrine supersede)
+supersedes    = []   # record ids this one replaces (set by doctrine supersede)
+superseded_by = []   # set on superseded predecessor (verb-written)
+
+[[relation]]
+label = "shapes"
+target = "SL-014"

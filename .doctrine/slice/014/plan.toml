@@ -1,0 +1,82 @@
+# Implementation plan for SL-014 — the authored, durable phase plan.
+#
+# This is the single source of each phase's objective, criteria, verification,
+# and links. Runtime status lives separately under .doctrine/state/ (phase
+# tracking) — never record progress here. Hand-edit freely: the tool reads this
+# file but does not rewrite it.
+schema  = "doctrine.plan.overview"
+version = 1
+slice   = "SL-014"
+
+# Canonical spec/requirement links — cite ids, never restate what they say. The
+# plan reader does not model these yet, so nothing downstream consumes them.
+[specs]
+primary       = []
+collaborators = []
+
+[requirements]
+targets      = []
+dependencies = []
+
+# One [[phase]]
+id        = "PHASE-01"
+name      = "Allocate ids and own the files layout"
+objective = "allocateShare in pairing.ts and the new shared-files module, with no tool yet: pure id allocation and the on-disk layout, each tested alone."
+entrance_criteria = [
+  { id = "EN-1", text = "SL-014 design locked; RV-034 concluded" },
+]
+exit_criteria = [
+  { id = "EX-1", text = "allocateShare takes nextSeq, leaves the outbox alone, and refuses unbridged and ended with appendOutbox's wording through one shared guard" },
+  { id = "EX-2", text = "sharedFilesDir, sharedFilePath, writeSharedFile and clearSharedFiles exist in src/bridge/shared-files.ts, the only module that knows the layout" },
+  { id = "EX-3", text = "A failed write leaves no file; clearSharedFiles removes the directory, including a regular file at files/, and raises on failure" },
+  { id = "EX-4", text = "just check passes" },
+]
+verification = [
+  { id = "VT-1", expects = "ids increase, interleave with appendOutbox seqs, continue across openPairing, and add no outbox entry", test_file = "test/bridge-pairing.test.ts", keywords = ["allocateShare"], waived = false },
+  { id = "VT-2", expects = "layout, byte-exact write, failed write leaves nothing, clear behaviour", test_file = "test/bridge-shared-files.test.ts", keywords = ["writeSharedFile", "clearSharedFiles", "sharedFilePath"], waived = false },
+]
+specs        = []
+requirements = []
+
+[[phase]]
+id        = "PHASE-02"
+name      = "The bridge_share tool and daemon wiring"
+objective = "bridgeExtension becomes a factory carrying bridge_share; the daemon derives the directory, adds the builder as mail does, and clears files/ after serveBridge."
+entrance_criteria = [
+  { id = "EN-1", text = "PHASE-01 complete" },
+]
+exit_criteria = [
+  { id = "EX-1", text = "bridge_share follows design sec-1's six steps, using openBinaryReader, info and a bounded read, with the reader closed in a finally" },
+  { id = "EX-2", text = "Refusals from missing, directory, non-regular, above cap and shrunk files allocate nothing and write nothing; a FileError becomes a refusal except aborted, which is thrown" },
+  { id = "EX-3", text = "The result gives shared #<id> and the path, and tells SATAN pi has nothing until it sends the path with bridge_post" },
+  { id = "EX-4", text = "The room start clears files/ after serveBridge and before the session resumes; a failed clear stops the start naming the directory; the bridge directory still passes the start check" },
+  { id = "EX-5", text = "All callers of the old bridgeExtension constant use the factory, including test/daemon-sections.test.ts and test/pi-bridge-shell.test.ts" },
+  { id = "EX-6", text = "just check passes" },
+]
+verification = [
+  { id = "VT-1", expects = "byte-identical binary share, refusals including a FIFO and a symlink to a device, symlink to a regular file, cap boundary, shrinking file", test_file = "test/bridge-extension.test.ts", keywords = ["bridge_share", "BRIDGE_SHARE_MAX_BYTES", "mkfifo"], waived = false },
+  { id = "VT-2", expects = "room start clears files/ and a failed clear stops the start", test_file = "test/daemon-start.test.ts", keywords = ["clearSharedFiles"], waived = false },
+]
+specs        = []
+requirements = []
+
+[[phase]]
+id        = "PHASE-03"
+name      = "Prompt text, docs and the live run"
+objective = "Tell both sides about the tool, document the contract, and prove it in a live Emacs-attached pairing."
+entrance_criteria = [
+  { id = "EN-1", text = "PHASE-02 complete" },
+  { id = "EN-2", text = "malebolge-room restarted on this tree" },
+]
+exit_criteria = [
+  { id = "EX-1", text = "BRIDGE_ENVIRONMENT and pi's posture carry the sentences in design sec-2" },
+  { id = "EX-2", text = "docs/internals.md's Bridge section and deployment contract describe bridge_share, files/ and its lifetime" },
+  { id = "EX-3", text = "just check passes" },
+]
+verification = [
+  { id = "VT-1", expects = "the bridge section renders the new environment text", test_file = "src/bridge/extension.ts", keywords = ["bridge_share"], waived = false },
+  { id = "VA-1", expects = "docs/internals.md matches the shipped behaviour" },
+  { id = "VH-1", expects = "From plain M-x malebolge-attach: SATAN shares a room file, sends the path, and pi reads it in the real jail with a matching checksum; a file above the cap is refused; files/ is empty after systemctl --user restart malebolge-room" },
+]
+specs        = []
+requirements = []

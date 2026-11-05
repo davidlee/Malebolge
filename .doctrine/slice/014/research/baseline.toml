@@ -1,0 +1,6 @@
+slice = "SL-014"
+date = "2026-11-05"
+
+[hashes]
+".doctrine/slice/014/design.md" = "b7390def641d7e89c51f30a16ccae0a03e3f652f003bd17e032ac48aedef02ae"
+".doctrine/slice/014/slice-014.md" = "96d67b9ccea1af0a1bf4d167ad6d97f955b645039314e8a1de2c627d20981a8b"

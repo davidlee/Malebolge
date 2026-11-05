@@ -1,0 +1,33 @@
+schema = "doctrine.knowledge"
+version = 1
+
+id = 121
+slug = "a-shared-file-is-capped-at-16-mib-with-no-total-cap-on-files"
+title = "A shared file is capped at 16 MiB, with no total cap on files/"
+record_kind = "decision"
+status = "accepted"
+created = "2026-11-05"
+updated = "2026-11-05"
+tags = []
+
+[facet]                         # every field typed; seeded empty (captured later)
+context = "SL-014: the file is read into daemon memory and written to tmpfs (6.3G)."
+choice = "BRIDGE_SHARE_MAX_BYTES = 16 MiB, checked on the opened file (openBinaryReader, then info) and bounding the read; a larger file is refused. No total cap."
+alternatives = ["A total cap as well: more code for a case needing about 400 shares between restarts"]
+rationale = "A per-file bound protects daemon memory; shares are explicit model actions and files/ empties at start."
+consequences = ["A file growing after the size check is cut at that size; accepted"]
+decided_by = "operator, 2026-11-05 session"
+decided_on = "2026-11-05"
+
+[evidence]                      # free-text citations (supports / contradicts / notes)
+supports    = []
+contradicts = []
+notes       = []
+
+[relationships]                 # verb-written edges (set by doctrine supersede)
+supersedes    = []   # record ids this one replaces (set by doctrine supersede)
+superseded_by = []   # set on superseded predecessor (verb-written)
+
+[[relation]]
+label = "shapes"
+target = "SL-014"

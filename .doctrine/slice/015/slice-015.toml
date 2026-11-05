@@ -1,0 +1,41 @@
+id = 15
+slug = "bridge-batch-delivery"
+title = "pi drains queued bridge messages into one run, and bridge_post reports what is unread"
+status = "design"
+created = "2026-11-05"
+updated = "2026-11-05"
+tags = []
+
+[relationships]
+needs = []                      # slice→work hard prerequisite
+after = []                      # slice→work soft sequence: { to, rank }
+
+[[selector]]
+selector = "pi-bridge/**"
+intent = "scope-relevant"
+
+[[selector]]
+selector = "src/bridge/**"
+intent = "scope-relevant"
+
+[[selector]]
+selector = "test/pi-bridge-state.test.ts"
+intent = "scope-relevant"
+
+[[selector]]
+selector = "docs/internals.md"
+intent = "scope-relevant"
+
+[[relation]]
+label = "fulfils"
+degree = "partial"
+target = "ISS-012"
+
+# STRUCTURAL relations are uniform `[[relation]]` rows, never a typed
+# `[relationships]` axis. Slices carry no typed STRUCTURAL
+# relation axes — the `[relationships]` table above holds only the dep/seq payload
+# (`needs`/`after`). Author a structural edge with the `doctrine link` verb
+# — it validates the (source, label) pair and resolves the target:
+#   doctrine link SL-NNN specs SPEC-NNN
+#   doctrine link SL-NNN governed_by ADR-NNN
+# `doctrine inspect SL-NNN` renders the inbound + outbound edges.
