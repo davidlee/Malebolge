@@ -663,7 +663,7 @@ just check        # lint, format check, typecheck, tests
 
 Node 24+ runs the TypeScript directly; there is no TypeScript build step.
 `nix build .#runner` packages `satan-runner` with its production dependencies;
-the flake also exports `dev-tools` and a development shell. pi-durable and
+the flake also exports `dev-tools`, `capsule-tools` and a development shell. pi-durable and
 pi-env are experimental and pinned to 1.3.0.
 
 [docs/internals.md](docs/internals.md) covers the interactive daemon's wire

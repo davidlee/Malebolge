@@ -164,15 +164,15 @@
         '';
       };
   in {
-    # One closure for the room — oubliette's `toolsPackage` and the exported
-    # `dev-tools` are the same set — so the two can't drift.
+    # `dev-tools` is the gate's tools, for the dev-envs consumer. The room takes
+    # `capsule-tools`, oubliette's `toolsPackage`: the same tools plus doctrine.
     packages = forAll (pkgs:
       jails pkgs
       // quotientForms pkgs
       // {
         dev-tools = pkgs.buildEnv {
           name = "malebolge-dev-tools";
-          paths = capsuleToolPkgs pkgs;
+          paths = shellPkgs pkgs;
         };
         capsule-tools = pkgs.buildEnv {
           name = "malebolge-capsule-tools";
