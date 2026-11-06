@@ -3,20 +3,16 @@
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
   inputs.doctrine.url = "github:davidlee/doctrine";
-  # The host-side bwrap jails an agent works on this repo in (`jailed-*`).
+  # Only for `jailed-pi-bridge`, the one jail dev-envs does not give (read-only
+  # project mount, malebolge DEC-074 clause 4).
   inputs.agents.url = "github:davidlee/nix-config?dir=flakes/agents";
   inputs.agents.inputs.nixpkgs.follows = "nixpkgs";
-  # The per-call pi delegation server's form builder. Unpinned: a break should
-  # surface.
-  inputs.quotient.url = "github:davidlee/quotient";
-  inputs.quotient.inputs.nixpkgs.follows = "nixpkgs";
 
   outputs = {
     self,
     nixpkgs,
     doctrine,
     agents,
-    quotient,
   }: let
     systems = ["x86_64-linux" "aarch64-linux" "aarch64-darwin"];
     forAll = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
@@ -24,12 +20,18 @@
     # node runs the TypeScript directly (package.json `engines`: >=24); eslint,
     # tsc and vitest are npm devDependencies, reached through `npx`, so they
     # need `npm ci` and are not here. biome is here because the justfile calls
-    # it bare (the quotient forms and jails must run `just check`); keep its
+    # it bare (`just check` must run in the jails and forms); keep its
     # version on package.json's `@biomejs/biome` pin.
     shellPkgs = pkgs: (with pkgs; [nodejs_24 just biome]);
 
+    # The gate's tools: `shellPkgs`, emacs-nox for `just ert` (Gnus and Org are
+    # built in), and util-linux for the `flock` that `test/room-behind.test.ts`
+    # runs. dev-envs builds its jails and forms from this; the room takes
+    # `capsule-tools` and so gains no Emacs.
+    devToolPkgs = pkgs: shellPkgs pkgs ++ [pkgs.emacs-nox pkgs.util-linux];
+
     # The room's tool set, exported as `capsule-tools` for oubliette capsules:
-    # the devshell's tools plus doctrine, which is how the patch runner reads a
+    # `shellPkgs` plus doctrine, which is how the patch runner reads a
     # repo's boot inside the room (design SL-026 §4.3). Doctrine publishes
     # packages for x86_64-linux and aarch64-darwin only, so it is included only
     # where its flake has this system.
@@ -38,21 +40,12 @@
       ++ pkgs.lib.optional (doctrine.packages ? ${pkgs.stdenv.hostPlatform.system})
       doctrine.packages.${pkgs.stdenv.hostPlatform.system}.default;
 
-    # Linux only (bwrap). Every jail shares one posture; only the agent
-    # differs. No provider key enters a jail: each reaches models through the
-    # LLM gateway on the shared `pi` key. A jail gets `shellPkgs`, not
-    # `capsuleToolPkgs`: doctrine comes from the host's own install, which the
-    # agents library binds read-only (`hostDoctrine`, on by default) and keeps
-    # runnable by binding the store closure its ELF needs. A pinned copy in
-    # `extraPkgs` would be prepended to PATH ahead of that bind and win —
-    # leaving the jail on a doctrine the host does not run.
+    # The one jail dev-envs does not give: pi with a read-only project mount,
+    # for the bridge (DEC-074 clause 4; clauses 1-3 come from the agents
+    # library on every pi jail). Linux only (bwrap).
     jails = pkgs: let
       jailLib = agents.lib.${pkgs.stdenv.hostPlatform.system}.mkJailedAgents {};
       inherit (jailLib) combinators;
-
-      # SL-009 bridge jail (runbook P3). The
-      # deployment contract's four clauses (DEC-074) by hand until CHR-007
-      # lands in ~/flakes. Host paths resolve in the launching shell.
       bridgeOptions = [
         # (1) the socket directory only, read-only, at its host path; never
         #     durable/room itself (it holds durable.sock)
@@ -69,69 +62,19 @@
         # (4) read-only project: after the launch dir's rw bind, so it wins
         (combinators.unsafe-add-raw-args "--ro-bind \"$PWD\" \"/workspace/$(basename \"$PWD\")\"")
       ];
-
-      workspaceDeps = [
-        "/home/david/dev/satan-attrd/"
-        "/home/david/dev/satan/"
-      ];
-
-      mkJail = maker: args:
-        maker ({
-            profile = "specDev";
-            extraPkgs = shellPkgs pkgs;
-            gateway = jailLib.gatewayClient "pi";
-            inherit workspaceDeps;
-          }
-          // args);
     in
       pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
-        jailed-pi = mkJail jailLib.makeJailedPi {
-          allowSelfAsSubagent = true;
-          maxSubagentDepth = 2;
-          inherit workspaceDeps;
-        };
-        jailed-pi-bridge = mkJail jailLib.makeJailedPi {
+        jailed-pi-bridge = jailLib.makeJailedPi {
           name = "pi-bridge";
+          profile = "specDev";
+          extraPkgs = devToolPkgs pkgs;
+          gateway = jailLib.gatewayClient "pi";
+          workspaceDeps = [
+            "/home/david/dev/satan-attrd/"
+            "/home/david/dev/satan/"
+          ];
           extraOptions = bridgeOptions;
         };
-        jailed-pi-research = mkJail jailLib.makeJailedPi {
-          name = "pi-research";
-          profile = "research";
-          allowSelfAsSubagent = true;
-          inherit workspaceDeps;
-        };
-        jailed-claude = mkJail jailLib.makeJailedClaude {
-          allowSelfAsSubagent = true;
-          subagents = ["pi"];
-          maxSubagentDepth = 2;
-          inherit workspaceDeps;
-        };
-        jailed-shell = mkJail jailLib.makeJailedAgent {
-          name = "shell";
-          agent = pkgs.zsh;
-          subagents = ["pi" "claude"];
-          inherit workspaceDeps;
-        };
-      };
-
-    # This root's quotient forms (`just quotient-forms`, then `quotient allow`):
-    # the host's machine-default forms carry no toolchain by rule, so a pi
-    # delegate could edit here but not run the gate. These add `shellPkgs`
-    # (node, just) to the machine default's base tools, emacs-nox for
-    # `just ert` (Gnus and Org are built in), and util-linux for the `flock`
-    # that `test/room-behind.test.ts` runs. No project env, no persisted
-    # home.
-    quotientForms = pkgs: let
-      jailLib = agents.lib.${pkgs.stdenv.hostPlatform.system}.mkJailedAgents {};
-      family = jailLib.quotientFormFamily {
-        inherit quotient;
-        prefix = "quotient";
-        packages = jailLib.commonPkgs ++ shellPkgs pkgs ++ [pkgs.emacs-nox pkgs.util-linux];
-      };
-    in
-      pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
-        quotient-read = family.read;
-        quotient-write = family.write;
       };
 
     # The patch-job runner, for the satan-runner user unit (~/flakes
@@ -168,11 +111,10 @@
     # `capsule-tools`, oubliette's `toolsPackage`: the same tools plus doctrine.
     packages = forAll (pkgs:
       jails pkgs
-      // quotientForms pkgs
       // {
         dev-tools = pkgs.buildEnv {
           name = "malebolge-dev-tools";
-          paths = shellPkgs pkgs;
+          paths = devToolPkgs pkgs;
         };
         capsule-tools = pkgs.buildEnv {
           name = "malebolge-capsule-tools";
@@ -196,9 +138,7 @@
     });
 
     devShells = forAll (pkgs: {
-      default = pkgs.mkShell {
-        packages = shellPkgs pkgs ++ builtins.attrValues (jails pkgs);
-      };
+      default = pkgs.mkShell {packages = devToolPkgs pkgs;};
     });
   };
 }
