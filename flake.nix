@@ -28,12 +28,12 @@
     # version on package.json's `@biomejs/biome` pin.
     shellPkgs = pkgs: (with pkgs; [nodejs_24 just biome]);
 
-    # The room's tool set, and what the flake exports as `dev-tools` for
-    # oubliette capsules: the devshell's tools plus doctrine, which is how the
-    # patch runner reads a repo's boot inside the room (design SL-026 §4.3).
-    # Doctrine publishes packages for x86_64-linux and aarch64-darwin only, so
-    # it is included only where its flake has this system.
-    devToolPkgs = pkgs:
+    # The room's tool set, exported as `capsule-tools` for oubliette capsules:
+    # the devshell's tools plus doctrine, which is how the patch runner reads a
+    # repo's boot inside the room (design SL-026 §4.3). Doctrine publishes
+    # packages for x86_64-linux and aarch64-darwin only, so it is included only
+    # where its flake has this system.
+    capsuleToolPkgs = pkgs:
       shellPkgs pkgs
       ++ pkgs.lib.optional (doctrine.packages ? ${pkgs.stdenv.hostPlatform.system})
       doctrine.packages.${pkgs.stdenv.hostPlatform.system}.default;
@@ -41,7 +41,7 @@
     # Linux only (bwrap). Every jail shares one posture; only the agent
     # differs. No provider key enters a jail: each reaches models through the
     # LLM gateway on the shared `pi` key. A jail gets `shellPkgs`, not
-    # `devToolPkgs`: doctrine comes from the host's own install, which the
+    # `capsuleToolPkgs`: doctrine comes from the host's own install, which the
     # agents library binds read-only (`hostDoctrine`, on by default) and keeps
     # runnable by binding the store closure its ELF needs. A pinned copy in
     # `extraPkgs` would be prepended to PATH ahead of that bind and win —
@@ -172,7 +172,11 @@
       // {
         dev-tools = pkgs.buildEnv {
           name = "malebolge-dev-tools";
-          paths = devToolPkgs pkgs;
+          paths = capsuleToolPkgs pkgs;
+        };
+        capsule-tools = pkgs.buildEnv {
+          name = "malebolge-capsule-tools";
+          paths = capsuleToolPkgs pkgs;
         };
         runner = runner pkgs;
       });
