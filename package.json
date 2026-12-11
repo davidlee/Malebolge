@@ -31,15 +31,15 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.15",
-    "@earendil-works/pi-coding-agent": "1.4.0",
+    "@earendil-works/pi-coding-agent": "1.9.1",
     "@types/node": "26.6.5",
     "@vitest/coverage-v8": "5.0.5",
-    "eslint": "10.13.0",
-    "eslint-plugin-import-x": "4.17.1",
+    "eslint": "10.17.0",
+    "eslint-plugin-import-x": "4.20.0",
     "eslint-plugin-unicorn": "78.0.0",
     "eslint-plugin-unused-imports": "4.4.1",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.71.2",
+    "typescript-eslint": "8.75.0",
     "vitest": "5.0.5"
   }
 }
